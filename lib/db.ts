@@ -14,12 +14,33 @@ export function resumeIdFromPhone(phone: string | undefined): string {
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "resume.duckdb");
 const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
+const TEMPLATES_DIR = path.join(DATA_DIR, "templates");
 
 type Connection = duckdb.Connection;
 
-let db: duckdb.Database | null = null;
-let connection: Connection | null = null;
-let initPromise: Promise<Connection> | null = null;
+/**
+ * Next.js dev (Turbopack) may evaluate `@/lib/db` in more than one server chunk.
+ * Module-level singletons then duplicate → second `new duckdb.Database(samePath)` fails on
+ * Windows ("file is being used by another process", same PID). One process-global handle fixes it.
+ */
+type DuckdbGlobal = {
+  db: duckdb.Database | null;
+  connection: Connection | null;
+  initPromise: Promise<Connection> | null;
+};
+
+const globalForDuckdb = globalThis as unknown as { __resumeOptimizerDuckdb?: DuckdbGlobal };
+
+function duckdbStore(): DuckdbGlobal {
+  if (!globalForDuckdb.__resumeOptimizerDuckdb) {
+    globalForDuckdb.__resumeOptimizerDuckdb = {
+      db: null,
+      connection: null,
+      initPromise: null,
+    };
+  }
+  return globalForDuckdb.__resumeOptimizerDuckdb;
+}
 
 function runAsync(con: Connection, sql: string, ...params: unknown[]): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -40,22 +61,24 @@ function allAsync(con: Connection, sql: string, ...params: unknown[]): Promise<d
 }
 
 async function getConnection(): Promise<Connection> {
-  if (connection) return connection;
-  if (initPromise) return initPromise;
-  initPromise = (async () => {
+  const s = duckdbStore();
+  if (s.connection) return s.connection;
+  if (s.initPromise) return s.initPromise;
+  s.initPromise = (async () => {
     await fs.mkdir(DATA_DIR, { recursive: true });
     await fs.mkdir(UPLOADS_DIR, { recursive: true });
+    await fs.mkdir(TEMPLATES_DIR, { recursive: true });
     const dbInstance = await new Promise<duckdb.Database>((resolve, reject) => {
       const d = new duckdb.Database(DB_PATH, (err: duckdb.DuckDbError | null) => {
         if (err) reject(err);
         else resolve(d);
       });
     });
-    db = dbInstance;
-    connection = db.connect();
-    return connection;
+    s.db = dbInstance;
+    s.connection = s.db.connect();
+    return s.connection;
   })();
-  return initPromise;
+  return s.initPromise;
 }
 
 export async function init(): Promise<void> {
@@ -70,6 +93,11 @@ export async function init(): Promise<void> {
       created_at TIMESTAMP DEFAULT now()
     )`
   );
+  try {
+    await runAsync(con, `ALTER TABLE resumes ADD COLUMN template_path VARCHAR`);
+  } catch {
+    /* already present */
+  }
 }
 
 export interface StoredResumeRow {
@@ -77,6 +105,7 @@ export interface StoredResumeRow {
   file_path: string | null;
   parsed_json: string;
   optimized_json: string | null;
+  template_path: string | null;
   created_at: string;
 }
 
@@ -107,13 +136,23 @@ export async function getResume(
 ): Promise<{ parsed: ParsedResume; filePath: string | null; optimized?: ParsedResume } | null> {
   await init();
   const con = await getConnection();
-  const rows = await allAsync(con, "SELECT id, file_path, parsed_json, optimized_json FROM resumes WHERE id = ?", id);
+  const rows = await allAsync(
+    con,
+    "SELECT id, file_path, parsed_json, optimized_json, template_path FROM resumes WHERE id = ?",
+    id
+  );
   if (rows.length === 0) return null;
   const row = rows[0] as unknown as StoredResumeRow;
   const parsed = JSON.parse(row.parsed_json) as ParsedResume;
-  const result: { parsed: ParsedResume; filePath: string | null; optimized?: ParsedResume } = {
+  const result: {
+    parsed: ParsedResume;
+    filePath: string | null;
+    templatePath: string | null;
+    optimized?: ParsedResume;
+  } = {
     parsed,
     filePath: row.file_path,
+    templatePath: row.template_path ?? null,
   };
   if (row.optimized_json) {
     result.optimized = JSON.parse(row.optimized_json) as ParsedResume;
@@ -128,8 +167,18 @@ export async function saveOptimized(id: string, optimized: ParsedResume): Promis
   await runAsync(con, "UPDATE resumes SET optimized_json = ? WHERE id = ?", optimizedJson, id);
 }
 
+export async function saveTemplatePath(id: string, templatePath: string): Promise<void> {
+  await init();
+  const con = await getConnection();
+  await runAsync(con, "UPDATE resumes SET template_path = ? WHERE id = ?", templatePath, id);
+}
+
 export function getUploadsDir(): string {
   return UPLOADS_DIR;
+}
+
+export function getTemplatesDir(): string {
+  return TEMPLATES_DIR;
 }
 
 export { DEFAULT_RESUME_ID };

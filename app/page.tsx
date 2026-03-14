@@ -17,6 +17,10 @@ export default function Home() {
   const [exporting, setExporting] = useState(false);
   const [savingResume, setSavingResume] = useState(false);
   const [saveResumeError, setSaveResumeError] = useState<string | null>(null);
+  const [hasTemplate, setHasTemplate] = useState(false);
+  const [templateUploading, setTemplateUploading] = useState(false);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const [templateMessage, setTemplateMessage] = useState<string | null>(null);
 
   const updateParsed = useCallback((updater: (prev: ParsedResume) => ParsedResume) => {
     setParsed((prev) => (prev ? updater(prev) : null));
@@ -61,12 +65,50 @@ export default function Home() {
       setResumeId((data.resumeId as string) ?? null);
       setParsed(data.parsed);
       setAnalysis(null);
+      setHasTemplate(false);
+      setTemplateMessage(null);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Upload failed");
     } finally {
       setUploading(false);
     }
   }, []);
+
+  const handleTemplateUpload = useCallback(
+    async (e: React.FormEvent<HTMLFormElement>) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const fileInput = form.querySelector('input[type="file"]') as HTMLInputElement;
+      const file = fileInput?.files?.[0];
+      if (!file) {
+        setTemplateError("Choose a .docx (same layout as your resume—usually the file you uploaded).");
+        return;
+      }
+      setTemplateError(null);
+      setTemplateMessage(null);
+      setTemplateUploading(true);
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("resumeId", resumeId ?? "default");
+        const res = await fetch("/api/template", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? "Template upload failed");
+        setHasTemplate(true);
+        setTemplateMessage(
+          (data.message as string) +
+            (Array.isArray(data.notFound) && data.notFound.length > 0 ?
+              ` Not matched in file: ${data.notFound.slice(0, 8).join(", ")}${data.notFound.length > 8 ? "…" : ""}.`
+            : "")
+        );
+      } catch (err) {
+        setTemplateError(err instanceof Error ? err.message : "Template upload failed");
+      } finally {
+        setTemplateUploading(false);
+      }
+    },
+    [resumeId]
+  );
 
   const handleAnalyze = useCallback(async () => {
     if (!jobDescription.trim()) return;
@@ -164,9 +206,44 @@ export default function Home() {
           <p className="mt-2 text-sm text-red-600 dark:text-red-400">{uploadError}</p>
         )}
         <p className="mt-2 text-xs text-neutral-500">
-          Sample template: <a href="/template.docx" className="underline">template.docx</a>
+          Optional static sample: <a href="/template.docx" className="underline">template.docx</a> (if present in /public)
         </p>
       </section>
+
+      {parsed && (
+        <section className="mb-8 rounded-lg border border-neutral-200 dark:border-neutral-800 p-4">
+          <h2 className="text-lg font-medium mb-2">1b. Upload resume template (.docx)</h2>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-3">
+            Upload the <strong>same styled document</strong> as your resume (usually the file you just uploaded). We
+            replace your current text with <code className="text-xs bg-neutral-100 dark:bg-neutral-800 px-1 rounded">{"{{placeholders}}"}</code> so
+            exports keep fonts and layout. After you edit the parsed resume, upload again so placeholders stay in sync.
+          </p>
+          <form onSubmit={handleTemplateUpload} className="flex flex-wrap items-center gap-3">
+            <input
+              type="file"
+              accept=".docx"
+              name="template"
+              className="block text-sm file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-neutral-200 file:text-neutral-800 dark:file:bg-neutral-700 dark:file:text-neutral-200"
+            />
+            <button
+              type="submit"
+              disabled={templateUploading}
+              className="rounded-md bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900 px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50"
+            >
+              {templateUploading ? "Parsing template…" : "Upload & parse template"}
+            </button>
+            {hasTemplate && (
+              <span className="text-sm text-green-700 dark:text-green-400">Template linked — export uses this layout.</span>
+            )}
+          </form>
+          {templateError && (
+            <p className="mt-2 text-sm text-red-600 dark:text-red-400">{templateError}</p>
+          )}
+          {templateMessage && (
+            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">{templateMessage}</p>
+          )}
+        </section>
+      )}
 
       {parsed && (
         <section className="mb-8 rounded-lg border border-neutral-200 dark:border-neutral-800 p-4">
@@ -588,7 +665,8 @@ export default function Home() {
           {exporting ? "Preparing…" : "Download resume (.docx)"}
         </button>
         <p className="mt-2 text-xs text-neutral-500">
-          Downloads the current resume (with optimizations if you ran Optimize).
+          Downloads the current resume (with optimizations if you ran Optimize). Uses your uploaded template when set;
+          otherwise <code className="text-xs">public/template.docx</code> or generic layout.
         </p>
       </section>
     </div>

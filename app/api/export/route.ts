@@ -17,11 +17,17 @@ export async function GET(request: Request) {
     }
 
     let buffer: Buffer;
+    const payload = buildTemplatePayload(data.parsed, data.optimized);
     try {
-      const templateBuffer = await fs.readFile(TEMPLATE_PATH);
-      const payload = buildTemplatePayload(data.parsed, data.optimized);
-      buffer = await populateTemplate(templateBuffer, payload);
-    } catch {
+      if (data.templatePath) {
+        const templateBuffer = await fs.readFile(data.templatePath);
+        buffer = await populateTemplate(templateBuffer, payload);
+      } else {
+        const templateBuffer = await fs.readFile(TEMPLATE_PATH);
+        buffer = await populateTemplate(templateBuffer, payload);
+      }
+    } catch (err) {
+      console.warn("Export template path failed, fallback to generic docx:", err);
       buffer = await buildResumeDocx(data.parsed, data.optimized);
     }
 

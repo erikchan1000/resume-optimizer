@@ -14,6 +14,7 @@ export async function GET(request: Request) {
       parsed: data.parsed,
       filePath: data.filePath,
       optimized: data.optimized,
+      hasTemplate: Boolean(data.templatePath),
     });
   } catch (err) {
     console.error("Get resume error:", err);
