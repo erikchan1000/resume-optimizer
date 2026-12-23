@@ -52,6 +52,8 @@ export interface OverviewStats {
   duplicate_seen_total: number;
   daily_submits_used: number;
   daily_submits_cap: number;
+  profile_answered_count: number;
+  profile_total_prompts: number;
   recent_activity: RecentActivityItem[];
 }
 
@@ -196,7 +198,6 @@ export interface TargetingFilterConfig {
   min_triage_score: number;
   reapply_cooldown_days: number;
   max_applications_per_day: number;
-  max_per_host_per_hour: number;
   min_host_delay_seconds: number;
   submit_default_mode: SubmitMode;
   source: "manual" | "yaml_seed" | "resume_auto";
@@ -249,4 +250,40 @@ export interface LessonRow {
   status: LessonStatus;
   created_at: string;
   updated_at: string;
+}
+
+export interface CandidateContextPrompt {
+  id: number;
+  prompt_key: string;
+  category: string;
+  question: string;
+  rubric_guidance: string;
+  evidence_hints: string[];
+  answer: string;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface CandidateAchievement {
+  id: number;
+  slug: string;
+  title: string;
+  project_or_company: string;
+  timeframe: string;
+  category: string;
+  summary: string;
+  technical_details: string;
+  impact: string;
+  truth_caveats: string;
+  tags: string[];
+  source_ref: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CandidateContextResponse {
+  answered_count: number;
+  total_prompts: number;
+  prompts: CandidateContextPrompt[];
+  achievements: CandidateAchievement[];
 }

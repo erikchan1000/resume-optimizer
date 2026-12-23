@@ -88,6 +88,8 @@ if not jobs:
 else:
     application_answers_yaml = Path("profile/application_answers.yaml").read_text(encoding="utf-8")
     experience_bank_yaml = Path("profile/experience_bank.yaml").read_text(encoding="utf-8")
+    context_payload = run_cli(["context-show"])[0]
+    candidate_context_block = str(context_payload.get("rendered_context_block") or "").strip()
 
     phase("Host-Sharded Multi-Host ATS Swarming")
 
@@ -139,7 +141,12 @@ else:
         replay, rc = run_cli(replay_cmd, check=False)
         outcome = replay.get("outcome")
 
-        if replay.get("ok") and outcome in ("staged", "submitted"):
+        tier1_complete = replay.get("ok") and (
+            (outcome == "submitted" or bool(replay.get("submitted")))
+            if allow_submit
+            else outcome in ("staged", "submitted")
+        )
+        if tier1_complete:
             final_outcome = "applied" if (replay.get("submitted") or outcome == "submitted") else "staged"
             log(f"  [Tier-1 0-token replay] job_id={jid} ({company} @ {host}) -> {final_outcome}")
             return {
@@ -203,8 +210,12 @@ else:
                 f"Static flow `{replay.get('flow_path')}` exists and matched, but requires custom screening "
                 f"answers for variables: {json.dumps(missing_vars)}.\n"
                 f"1. Read `{replay.get('flow_path')}` to see the exact `custom_questions` labels/keys.\n"
-                f"2. Draft truthful, grounded answers strictly from the injected experience_bank.yaml & "
-                f"application_answers.yaml (NEVER guess any `null` profile field; if a question requires an "
+                f"2. Draft truthful, concise, external-ready answers grounded in experience_bank.yaml, "
+                f"application_answers.yaml, and Candidate Context below (2-4 crisp sentences for open-ended "
+                f"text boxes, 1-2 sentences for short fields; pick only the 1-2 most relevant examples; "
+                f"NEVER dump internal repo slugs, PR numbers, file paths, or obscure internal counts like "
+                f"LOC/test counts—use plain company/product names and easy-to-understand metrics only; "
+                f"NEVER guess any `null` profile field; if a question requires an "
                 f"unknown personal fact, call `python3 -m jobswarm ask-question {jid} --category custom_question "
                 f"--question \"...\"` and return outcome='blocked').\n"
                 f"3. Write `{run_dir}/custom_answers.json` (`{{\"<key>\": \"<answer>\"}}`).\n"
@@ -217,7 +228,11 @@ else:
             reason = (
                 f"Selector drift detected at step {json.dumps(replay.get('failed_step'))} in `{replay.get('flow_path')}`"
                 if replay.get("drift_detected")
-                else f"No static flow cached yet for provider={provider!r}, company={company!r}"
+                else (
+                    f"Cached flow `{replay.get('flow_path')}` only supports staging (no submit step / company-specific fields)"
+                    if (allow_submit and replay.get("ok") and outcome == "staged")
+                    else f"No static flow cached yet for provider={provider!r}, company={company!r}"
+                )
             )
             tier2_steps = (
                 f"Tier-1 replay fell through ({reason}). Perform headless dynamic inspection and compile a "
@@ -231,7 +246,9 @@ else:
                 f"call `python3 -m jobswarm ask-question {jid} --category missing_profile --question \"...\"` "
                 f"and return outcome='blocked'.\n"
                 f"3. Write `{run_dir}/fills.json` mapping exact selectors (with optional `frame_url` and `combobox` "
-                f"actions as needed) to deterministic profile answers, verified tailored PDF path, and grounded custom answers.\n"
+                f"actions as needed) to deterministic profile answers, verified tailored PDF path, and concise, "
+                f"external-ready custom answers (2-4 sentences max, plain product names and easy-to-understand "
+                f"metrics only—zero internal repo slugs, PR numbers, file paths, or obscure LOC/test counts).\n"
                 f"4. Run `python3 -m jobswarm browser-stage {jid} {run_dir}/fills.json`"
                 f"{' --submit --submit-selector <css>' if allow_submit else ''}.\n"
                 f"5. If staging/submission succeeds cleanly with zero blockers/errors, compile a parameterized "
@@ -252,6 +269,11 @@ else:
             f"{tier2_steps}\n\n"
             f"--- profile/application_answers.yaml ---\n{application_answers_yaml}\n\n"
             f"--- profile/experience_bank.yaml ---\n{experience_bank_yaml}"
+            + (
+                f"\n\n--- Candidate Context (Distill Concisely for External Readers) ---\n{candidate_context_block}"
+                if candidate_context_block
+                else ""
+            )
         )
 
         res = await agent(

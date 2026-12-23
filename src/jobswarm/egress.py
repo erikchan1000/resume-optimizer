@@ -9,8 +9,8 @@ from jobswarm.db import JobSwarmDB
 from jobswarm.models import TargetingPolicy
 
 
-class RateLimitError(RuntimeError):
-    """Raised when an ATS host exceeds its hourly request budget."""
+class PaceError(RuntimeError):
+    """Raised when `wait=False` and a host is still inside its minimum spacing window."""
 
 
 def extract_host(url: str) -> str:
@@ -22,16 +22,11 @@ def extract_host(url: str) -> str:
 
 
 def pace_host(db: JobSwarmDB, url: str, policy: TargetingPolicy, *, wait: bool = True) -> dict[str, object]:
-    """Enforce per-host hourly cap and minimum spacing before hitting an external host."""
+    """Enforce minimum per-host request spacing before hitting an external host."""
     host = extract_host(url)
     now = time.time()
     hour_ago = now - 3600.0
     recent_count, last_hit = db.host_hit_stats(host, since_epoch=hour_ago)
-
-    if recent_count >= policy.thresholds.max_per_host_per_hour:
-        raise RateLimitError(
-            f"Host {host} reached hourly cap ({recent_count}/{policy.thresholds.max_per_host_per_hour})"
-        )
 
     slept = 0.0
     if last_hit is not None:
@@ -39,7 +34,7 @@ def pace_host(db: JobSwarmDB, url: str, policy: TargetingPolicy, *, wait: bool =
         needed = policy.thresholds.min_host_delay_seconds - elapsed
         if needed > 0:
             if not wait:
-                raise RateLimitError(f"Host {host} requires {needed:.2f}s cooldown before next hit")
+                raise PaceError(f"Host {host} requires {needed:.2f}s cooldown before next hit")
             time.sleep(needed)
             slept = needed
 
@@ -47,6 +42,5 @@ def pace_host(db: JobSwarmDB, url: str, policy: TargetingPolicy, *, wait: bool =
     return {
         "host": host,
         "recent_hits_last_hour": recent_count + 1,
-        "max_per_hour": policy.thresholds.max_per_host_per_hour,
         "slept_seconds": round(slept, 3),
     }

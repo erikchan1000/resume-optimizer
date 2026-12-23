@@ -18,5 +18,31 @@ services:
       timeout: 3s
       retries: 15
 
+  browser:
+    build:
+      context: ./docker/browser
+      dockerfile: Dockerfile
+    container_name: jobswarm-browser
+    restart: unless-stopped
+    shm_size: "2gb"
+    environment:
+      TZ: America/Los_Angeles
+      SCREEN_WIDTH: 1280
+      SCREEN_HEIGHT: 900
+      SCREEN_DEPTH: 24
+      JOBSWARM_CDP_PORT: ${JOBSWARM_CDP_PORT:-9224}
+    ports:
+      - "127.0.0.1:${JOBSWARM_CDP_PORT:-9224}:9223"
+      - "127.0.0.1:${JOBSWARM_NOVNC_PORT:-6080}:6080"
+    volumes:
+      - jobswarm_browser_profile:/data/chrome-profile
+      - ./runs:/jobswarm/runs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:${JOBSWARM_CDP_PORT:-9224}/json/version >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
 volumes:
   jobswarm_pgdata:
+  jobswarm_browser_profile:

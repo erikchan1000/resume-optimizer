@@ -25,9 +25,10 @@ description: >-
    ```bash
    python3 -m jobswarm init
    python3 -m jobswarm profile-check
+   python3 -m jobswarm context-show
    python3 -m jobswarm status
    ```
-   If `unset_application_answers` has required fields (like `work_authorization.*`), alert the user before Stage 3 (Stages 1–2 can still run!).
+   If `unset_application_answers` has required fields (like `work_authorization.*`), alert the user before Stage 3 (Stages 1–2 can still run!). Inject `candidate_context` (answered discovery prompts + verified achievements with `truth_caveats`) before drafting custom screening answers in Stage 3, and ALWAYS distill answers concisely for an external audience (2–4 crisp sentences, plain product names and easy-to-understand metrics—never leaking internal repo slugs, PR numbers, file paths, or obscure LOC/test counts). If targeting filters were tightened, run `python3 -m jobswarm rescope` first.
 
 2. **Stage 1 — Discover & Batched Parallel Triage:**
    - Run `workflows/discover_and_triage.py` via `run_workflow` (Args: `run_discover=true`, `limit=24`, `batch_size=6`, `max_jd_chars=5500`).

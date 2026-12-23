@@ -17,7 +17,6 @@ target_titles:
     - senior ai engineer
     - senior ml engineer
     - senior distributed
-    - staff software engineer
     - software engineer
     - backend engineer
     - backend/api
@@ -41,6 +40,10 @@ target_titles:
     - director
     - vp of
     - vice president
+    - staff
+    - principal
+    - distinguished
+    - fellow
     - senior staff
     - sr. staff
     - sales
@@ -147,8 +150,7 @@ companies:
 thresholds:
   min_triage_score: 7.0          # 0-10 score required to advance to resume tailoring
   reapply_cooldown_days: 90      # Skip same company+title within cooldown window
-  max_applications_per_day: 15   # Global daily submission brake
-  max_per_host_per_hour: 20      # Polite egress governor per ATS host
+  max_applications_per_day: 50   # Global daily submission brake
   min_host_delay_seconds: 1.5    # Minimum spacing between requests to the same host
 
 submit_policy:

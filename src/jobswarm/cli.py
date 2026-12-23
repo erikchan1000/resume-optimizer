@@ -10,7 +10,7 @@ from typing import Any
 
 from jobswarm import get_repo_root
 from jobswarm.browser import inspect_ats_form, stage_ats_application
-from jobswarm.db import JobSwarmDB
+from jobswarm.db import EXTERNAL_ATS_ANSWER_GUIDELINES, JobSwarmDB
 from jobswarm.dedupe import detect_board_from_url
 from jobswarm.flows import AtsFlow, FlowReplayResult, list_flows, load_flow, replay_flow, save_flow
 from jobswarm.ingest import RawJobPosting, fetch_board_jobs, fetch_url_jd, ingest_postings
@@ -44,6 +44,7 @@ def cmd_init(_: argparse.Namespace) -> None:
     with JobSwarmDB(repo_root=root) as db:
         boards_seeded = db.seed_boards_from_yaml(boards.boards)
         targeting_seeded = db.seed_targeting_from_yaml(policy)
+        context_seeded = db.seed_candidate_context_from_yaml(root / "profile" / "candidate_context.yaml")
         effective = load_effective_targeting(db, root)
         summary = db.status_summary(effective.thresholds.max_applications_per_day)
     _emit(
@@ -55,6 +56,7 @@ def cmd_init(_: argparse.Namespace) -> None:
             "boards_configured": len(boards.boards),
             "boards_seeded": boards_seeded,
             "targeting_seeded": targeting_seeded,
+            "candidate_context_seeded": context_seeded,
             "unset_application_answers": find_unset_answer_fields(answers),
             "db": summary,
         }
@@ -290,6 +292,7 @@ def cmd_browser_inspect(args: argparse.Namespace) -> None:
             db=db,
             policy=policy,
             headless=not args.headed,
+            cdp_url=args.cdp_url,
             repo_root=root,
         )
         db.register_artifact(args.job_id, kind="form_spec", path=Path(result["spec_path"]))
@@ -350,6 +353,7 @@ def cmd_browser_stage(args: argparse.Namespace) -> None:
                 submit=args.submit,
                 submit_selector=args.submit_selector,
                 headless=not args.headed,
+                cdp_url=args.cdp_url,
                 repo_root=root,
             )
         except Exception:
@@ -471,6 +475,7 @@ def cmd_flow_replay(args: argparse.Namespace) -> None:
                 flow_path=flow_path,
                 submit=args.submit,
                 headless=not args.headed,
+                cdp_url=args.cdp_url,
                 repo_root=root,
             )
         except Exception:
@@ -668,7 +673,6 @@ def cmd_filter_set(args: argparse.Namespace) -> None:
             min_triage_score=float(payload.get("min_triage_score", fallback.thresholds.min_triage_score)),
             reapply_cooldown_days=int(payload.get("reapply_cooldown_days", fallback.thresholds.reapply_cooldown_days)),
             max_applications_per_day=int(payload.get("max_applications_per_day", fallback.thresholds.max_applications_per_day)),
-            max_per_host_per_hour=int(payload.get("max_per_host_per_hour", fallback.thresholds.max_per_host_per_hour)),
             min_host_delay_seconds=float(payload.get("min_host_delay_seconds", fallback.thresholds.min_host_delay_seconds)),
             submit_default_mode=str(payload.get("submit_default_mode", fallback.submit_policy.default_mode)),
             source=str(payload.get("source", "manual")),
@@ -718,6 +722,61 @@ def cmd_distill_profile(args: argparse.Namespace) -> None:
             )
             saved_filter = db.upsert_targeting_filter(**payload)
     _emit({"ok": True, "distilled": result, "saved_filter": saved_filter})
+
+
+def cmd_rescope(args: argparse.Namespace) -> None:
+    root = get_repo_root()
+    with JobSwarmDB(repo_root=root) as db:
+        policy = load_effective_targeting(db, root)
+        stats = db.rescope_discovered_jobs(policy, include_triaged=args.include_triaged)
+    _emit({"ok": True, **stats})
+
+
+def cmd_context_show(_: argparse.Namespace) -> None:
+    root = get_repo_root()
+    with JobSwarmDB(repo_root=root) as db:
+        prompts = db.list_context_prompts()
+        achievements = db.list_achievements()
+        rendered_block = db.render_candidate_context_block()
+    answered_count = sum(1 for p in prompts if str(p.get("answer") or "").strip())
+    _emit(
+        {
+            "ok": True,
+            "answered_count": answered_count,
+            "total_prompts": len(prompts),
+            "external_answer_guidelines": EXTERNAL_ATS_ANSWER_GUIDELINES,
+            "rendered_context_block": rendered_block,
+            "prompts": prompts,
+            "achievements": achievements,
+        }
+    )
+
+
+def cmd_context_answer(args: argparse.Namespace) -> None:
+    root = get_repo_root()
+    with JobSwarmDB(repo_root=root) as db:
+        updated = db.set_context_prompt_answer(args.prompt_key, args.answer)
+    _emit({"ok": True, "prompt": updated})
+
+
+def cmd_context_achievement_add(args: argparse.Namespace) -> None:
+    root = get_repo_root()
+    tags = [t.strip() for t in args.tags.split(",") if t.strip()] if args.tags else []
+    with JobSwarmDB(repo_root=root) as db:
+        saved = db.upsert_achievement(
+            slug=args.slug,
+            title=args.title,
+            project_or_company=args.project,
+            timeframe=args.timeframe,
+            category=args.category,
+            summary=args.summary,
+            technical_details=args.technical_details,
+            impact=args.impact,
+            truth_caveats=args.truth_caveats,
+            tags=tags,
+            source_ref=args.source_ref,
+        )
+    _emit({"ok": True, "achievement": saved})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -776,17 +835,19 @@ def build_parser() -> argparse.ArgumentParser:
     tv.add_argument("--also-docx", action="store_true")
     tv.set_defaults(func=cmd_tailor_verify)
 
-    bi = sub.add_parser("browser-inspect", help="Headlessly inspect ATS form fields across all frames")
+    bi = sub.add_parser("browser-inspect", help="Inspect ATS form fields across all frames (Docker CDP or local)")
     bi.add_argument("job_id", type=int)
-    bi.add_argument("--headed", action="store_true", help="Opt-in visible window for manual CAPTCHA/2FA")
+    bi.add_argument("--headed", action="store_true", help="Opt-in visible local window when not using Docker CDP")
+    bi.add_argument("--cdp-url", default=None, help="Override JOBSWARM_CDP_URL (pass 'local' to force local Chrome)")
     bi.set_defaults(func=cmd_browser_inspect)
 
-    bs = sub.add_parser("browser-stage", help="Headlessly fill ATS form + upload tailored PDF + capture receipt")
+    bs = sub.add_parser("browser-stage", help="Fill ATS form + upload tailored PDF + capture receipt")
     bs.add_argument("job_id", type=int)
     bs.add_argument("fills_json")
     bs.add_argument("--submit", action="store_true", help="Actually click submit (default stops at staged)")
     bs.add_argument("--submit-selector", default=None)
-    bs.add_argument("--headed", action="store_true", help="Opt-in visible window (default is 100% headless)")
+    bs.add_argument("--headed", action="store_true", help="Opt-in visible local window when not using Docker CDP")
+    bs.add_argument("--cdp-url", default=None, help="Override JOBSWARM_CDP_URL (pass 'local' to force local Chrome)")
     bs.set_defaults(func=cmd_browser_stage)
 
     fs = sub.add_parser("flow-save", help="Validate and save a static replayable AtsFlow JSON")
@@ -799,6 +860,7 @@ def build_parser() -> argparse.ArgumentParser:
     fr.add_argument("job_id", type=int)
     fr.add_argument("--submit", action="store_true")
     fr.add_argument("--headed", action="store_true")
+    fr.add_argument("--cdp-url", default=None, help="Override JOBSWARM_CDP_URL (pass 'local' to force local Chrome)")
     fr.add_argument("--custom-answers", default=None, help="Optional JSON object mapping custom.<key> -> answer")
     fr.set_defaults(func=cmd_flow_replay)
 
@@ -881,6 +943,33 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--seed-file", default=None, help="Optional file containing seed JD text")
     dp.add_argument("--save", action="store_true", help="Persist distilled filter as active in PostgreSQL")
     dp.set_defaults(func=cmd_distill_profile)
+
+    rs = sub.add_parser("rescope", help="Re-evaluate Scope Gate across discovered/scoped_out jobs")
+    rs.add_argument("--include-triaged", action="store_true", help="Also re-evaluate triaged jobs")
+    rs.set_defaults(func=cmd_rescope)
+
+    sub.add_parser("context-show", help="Show candidate discovery prompts and verified achievements").set_defaults(
+        func=cmd_context_show
+    )
+
+    ca = sub.add_parser("context-answer", help="Save an answer to a candidate discovery prompt")
+    ca.add_argument("prompt_key")
+    ca.add_argument("--answer", required=True)
+    ca.set_defaults(func=cmd_context_answer)
+
+    caa = sub.add_parser("context-achievement-add", help="Upsert a verified engineering achievement")
+    caa.add_argument("--slug", required=True)
+    caa.add_argument("--title", required=True)
+    caa.add_argument("--project", required=True)
+    caa.add_argument("--category", required=True)
+    caa.add_argument("--summary", required=True)
+    caa.add_argument("--timeframe", default="")
+    caa.add_argument("--technical-details", default="")
+    caa.add_argument("--impact", default="")
+    caa.add_argument("--truth-caveats", default="")
+    caa.add_argument("--tags", default="", help="Comma-separated tags")
+    caa.add_argument("--source-ref", default="")
+    caa.set_defaults(func=cmd_context_achievement_add)
 
     return p
 

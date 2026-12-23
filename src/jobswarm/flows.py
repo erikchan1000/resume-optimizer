@@ -16,16 +16,18 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from playwright.sync_api import Frame, Page, sync_playwright
+from patchright.sync_api import Frame, Page, sync_playwright
 from pydantic import Field, model_validator
 
 from jobswarm import get_repo_root
 from jobswarm.browser import (
     _detect_blocker,
-    _launch_browser_context,
     _perform_combobox_fill,
     _profile_dir,
     _resolve_target_frame,
+    open_browser_session,
+    set_file_chooser_for_session,
+    set_input_file_for_session,
 )
 from jobswarm.db import JobSwarmDB, utc_now
 from jobswarm.egress import extract_host, pace_host
@@ -421,9 +423,69 @@ def replay_flow(
     flow_path: Path | None = None,
     submit: bool = False,
     headless: bool = True,
+    cdp_url: str | None = None,
+    repo_root: Path | None = None,
+    gate_attempts: int = 6,
+) -> FlowReplayResult:
+    """Deterministically replay a static `AtsFlow`, retrying fresh browser contexts
+    when the invisible reCAPTCHA gate probabilistically refuses a token."""
+    res = _replay_flow_once(
+        flow,
+        url=url,
+        answers=answers,
+        custom_answers=custom_answers,
+        resume_pdf_path=resume_pdf_path,
+        out_dir=out_dir,
+        db=db,
+        policy=policy,
+        flow_path=flow_path,
+        submit=submit,
+        headless=headless,
+        cdp_url=cdp_url,
+        repo_root=repo_root,
+    )
+    attempt = 1
+    while (
+        res.blocker is not None
+        and "refused to issue a token" in res.blocker
+        and attempt < gate_attempts
+    ):
+        attempt += 1
+        res = _replay_flow_once(
+            flow,
+            url=url,
+            answers=answers,
+            custom_answers=custom_answers,
+            resume_pdf_path=resume_pdf_path,
+            out_dir=out_dir,
+            db=db,
+            policy=policy,
+            flow_path=flow_path,
+            submit=submit,
+            headless=headless,
+            cdp_url=cdp_url,
+            repo_root=repo_root,
+        )
+    return res
+
+
+def _replay_flow_once(
+    flow: AtsFlow,
+    *,
+    url: str,
+    answers: ApplicationAnswers,
+    custom_answers: dict[str, Any] | None,
+    resume_pdf_path: Path,
+    out_dir: Path,
+    db: JobSwarmDB,
+    policy: TargetingPolicy,
+    flow_path: Path | None = None,
+    submit: bool = False,
+    headless: bool = True,
+    cdp_url: str | None = None,
     repo_root: Path | None = None,
 ) -> FlowReplayResult:
-    """Deterministically replay a static `AtsFlow` in headless Chrome."""
+    """Single deterministic replay attempt in a fresh browser context."""
     if not resume_pdf_path.is_file():
         raise FileNotFoundError(f"Tailored resume PDF missing: {resume_pdf_path}")
 
@@ -458,10 +520,17 @@ def replay_flow(
     submitted = False
     final_screenshot: Path | None = None
 
+    used_cdp_url: str | None = None
     with sync_playwright() as p:
-        context = _launch_browser_context(p, _profile_dir(repo_root, host), headless=headless)
-        try:
-            page = context.new_page()
+        with open_browser_session(
+            p,
+            _profile_dir(repo_root, host),
+            headless=headless,
+            cdp_url=cdp_url,
+            repo_root=repo_root,
+        ) as session:
+            page = session.page
+            used_cdp_url = session.cdp_url
 
             for idx, step in enumerate(flow.steps):
                 val = resolved_values.get(step.id)
@@ -562,7 +631,11 @@ def replay_flow(
                             target = _resolve_target_frame(page, frame_hint)
                             with page.expect_file_chooser(timeout=step.timeout_ms) as fc_info:
                                 target.locator(step.trigger_selector).first.click(timeout=step.timeout_ms)
-                            fc_info.value.set_files(str(resume_pdf_path.resolve()))
+                            set_file_chooser_for_session(
+                                fc_info.value,
+                                resume_pdf_path,
+                                is_cdp=session.is_cdp,
+                            )
                         else:
                             target, matched_sel = _resolve_frame_and_selector(
                                 page, frame_hint, step, wait_state=wait_state
@@ -585,7 +658,12 @@ def replay_flow(
                                 else:
                                     loc.uncheck(timeout=step.timeout_ms)
                             elif step.action == "upload_resume":
-                                loc.set_input_files(str(resume_pdf_path.resolve()), timeout=step.timeout_ms)
+                                set_input_file_for_session(
+                                    loc,
+                                    resume_pdf_path,
+                                    is_cdp=session.is_cdp,
+                                    timeout=step.timeout_ms,
+                                )
                             else:
                                 raise ValueError(f"Unhandled step action: {step.action!r}")
 
@@ -649,14 +727,13 @@ def replay_flow(
                 page.screenshot(path=str(staged_png), full_page=True)
                 final_screenshot = staged_png
             final_url = page.url
-        finally:
-            context.close()
 
     outcome: FlowOutcome = "submitted" if submitted else "staged"
     receipt = {
         "timestamp": utc_now(),
         "url": url,
         "final_url": final_url,
+        "cdp_url": used_cdp_url,
         "flow_path": flow_path_str,
         "resume_pdf_path": str(resume_pdf_path.resolve()),
         "mode": "auto" if submit else "stage",

@@ -9,7 +9,7 @@ import pytest
 
 from jobswarm import get_repo_root
 from jobswarm.db import DEFAULT_TEST_DATABASE_URL, JobSwarmDB
-from jobswarm.egress import RateLimitError, pace_host
+from jobswarm.egress import PaceError, pace_host
 from jobswarm.ingest import (
     RawJobPosting,
     ingest_postings,
@@ -94,7 +94,8 @@ def test_profile_files_load_strictly() -> None:
     assert policy.submit_policy.default_mode == "stage"
     assert len(boards.boards) >= 8
     unset = find_unset_answer_fields(answers)
-    assert "work_authorization.authorized_in_us" in unset
+    assert "identity.postal_code" in unset
+    assert "work_authorization.authorized_in_us" not in unset
 
 
 def test_untrusted_boundary_uses_fresh_nonces_and_strips_controls() -> None:
@@ -336,11 +337,9 @@ def test_dual_graph_lifecycle_side_questions_lessons_and_egress(tmp_path: Path) 
         assert "<<<UNTRUSTED_LESSONS_DATA nonce=" in bundle["lessons_block"]
         assert "Lead with Real-Time Trading Infrastructure" in bundle["lessons_block"]
 
-        # Egress host pacing cap check
+        # Egress host pacing: minimum spacing is enforced when wait=False
         tight_policy = policy.model_copy(deep=True)
-        tight_policy.thresholds.max_per_host_per_hour = 2
-        tight_policy.thresholds.min_host_delay_seconds = 0.0
+        tight_policy.thresholds.min_host_delay_seconds = 60.0
         pace_host(db, "https://jobs.lever.co/a", tight_policy, wait=False)
-        pace_host(db, "https://jobs.lever.co/b", tight_policy, wait=False)
-        with pytest.raises(RateLimitError):
-            pace_host(db, "https://jobs.lever.co/c", tight_policy, wait=False)
+        with pytest.raises(PaceError):
+            pace_host(db, "https://jobs.lever.co/b", tight_policy, wait=False)

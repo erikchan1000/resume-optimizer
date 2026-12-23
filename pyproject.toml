@@ -15,6 +15,7 @@ dependencies = [
   "pyyaml>=6.0",
   "beautifulsoup4>=4.12",
   "playwright>=1.45",
+  "patchright>=1.58",
   "python-docx>=1.1",
 ]
 

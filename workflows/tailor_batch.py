@@ -24,6 +24,7 @@ Run via agy `run_workflow`:
     }
 """
 
+import asyncio
 import json
 import subprocess
 from pathlib import Path
@@ -32,6 +33,7 @@ explicit_ids = args.get("job_ids") or []
 limit = int(args.get("limit", 10))
 max_jd_chars = int(args.get("max_jd_chars", 6000))
 qa_model = str(args.get("qa_model", "flash"))
+qa_mode = str(args.get("qa_mode", "always"))  # "always" | "auto" | "off"
 max_seconds = int(args.get("max_seconds", 900))
 
 
@@ -196,12 +198,17 @@ else:
         "required": ["approved", "feedback"],
     }
 
-    def verify_on_disk(jid, run_dir, resume_obj):
+    render_sem = asyncio.Semaphore(4)
+
+    async def verify_on_disk(jid, run_dir, resume_obj):
         out_dir = Path(run_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         json_path = out_dir / "tailored_resume.json"
         json_path.write_text(json.dumps(resume_obj, indent=2), encoding="utf-8")
-        return run_cli(["tailor-verify", str(jid), str(json_path)], check=False)
+        async with render_sem:
+            return await asyncio.to_thread(
+                run_cli, ["tailor-verify", str(jid), str(json_path)], check=False
+            )
 
     async def run_qa_pass(bundle, verify_res, pass_label):
         jid = bundle["job_id"]
@@ -270,7 +277,7 @@ else:
             "Produce the complete grounded `TailoredResume` JSON now via `finish` (zero tool calls).",
             tailored_resume_schema,
         )
-        verify_res, rc = verify_on_disk(jid, run_dir, resume_obj)
+        verify_res, rc = await verify_on_disk(jid, run_dir, resume_obj)
 
         # Deterministic gate self-correction loop (at most 1 retry)
         if rc != 0:
@@ -283,7 +290,7 @@ else:
                 ),
                 tailored_resume_schema,
             )
-            verify_res, rc = verify_on_disk(jid, run_dir, resume_obj)
+            verify_res, rc = await verify_on_disk(jid, run_dir, resume_obj)
 
         if rc != 0:
             del tailor
@@ -300,23 +307,41 @@ else:
                 "qa_feedback": f"tailor-verify failed after retry: {verify_res}",
             }
 
-        qa = await run_qa_pass(bundle, verify_res, "Pass 1")
-        revised = False
-
-        if not qa["approved"]:
-            revised = True
-            resume_obj = await tailor(
-                (
-                    f"Visual & Semantic-Diff QA requested refinements:\n{qa['feedback']}\n\n"
-                    f"Return the refined `TailoredResume` JSON via `finish` (zero tool calls)."
-                ),
-                tailored_resume_schema,
+        layout = verify_res["layout"]
+        sem_diff = verify_res.get("semantic_diff", [])
+        max_added = max((len(r.get("added_words", [])) for r in sem_diff), default=0)
+        needs_qa = (
+            qa_mode == "always"
+            or (
+                qa_mode == "auto"
+                and (
+                    layout["vertical_fill_pct"] < 84.0
+                    or layout["vertical_fill_pct"] > 96.0
+                    or len(layout["orphan_lines"]) > 0
+                    or max_added > 4
+                )
             )
-            verify_res, rc = verify_on_disk(jid, run_dir, resume_obj)
-            if rc == 0:
-                qa = await run_qa_pass(bundle, verify_res, "Pass 2")
-            else:
-                qa = {"approved": False, "feedback": f"Post-QA revision failed tailor-verify: {verify_res}"}
+        )
+
+        revised = False
+        if not needs_qa:
+            qa = {"approved": True, "feedback": "Deterministic truth, semantic-diff & 1-page layout gates clean."}
+        else:
+            qa = await run_qa_pass(bundle, verify_res, "Pass 1")
+            if not qa["approved"]:
+                revised = True
+                resume_obj = await tailor(
+                    (
+                        f"Visual & Semantic-Diff QA requested refinements:\n{qa['feedback']}\n\n"
+                        f"Return the refined `TailoredResume` JSON via `finish` (zero tool calls)."
+                    ),
+                    tailored_resume_schema,
+                )
+                verify_res, rc = await verify_on_disk(jid, run_dir, resume_obj)
+                if rc == 0:
+                    qa = await run_qa_pass(bundle, verify_res, "Pass 2")
+                else:
+                    qa = {"approved": False, "feedback": f"Post-QA revision failed tailor-verify: {verify_res}"}
 
         del tailor
         layout = verify_res["layout"]

@@ -98,13 +98,13 @@ def test_distill_erik_resume_only_blocks_current_employers_and_infers_profile() 
     # Priority companies never overlap with blocklist
     assert not (set(result.priority_companies) & set(result.company_blocklist))
 
-    # Senior/Staff IC titles included; interns, managers, mobile, hardware excluded
+    # Senior IC titles included; Staff/Principal, interns, managers, mobile, hardware excluded
     assert "senior software engineer" in result.include_titles
-    assert "staff software engineer" in result.include_titles
+    assert "staff software engineer" not in result.include_titles
     assert "senior backend" in result.include_titles
     assert "senior full-stack" in result.include_titles
     assert "senior ai engineer" in result.include_titles
-    for excluded in ("intern", "manager", "engineering manager", "ios", "android", "hardware", "firmware"):
+    for excluded in ("staff", "principal", "intern", "manager", "engineering manager", "ios", "android", "hardware", "firmware"):
         assert excluded in result.exclude_titles
 
     # Location anchored to San Jose / Bay Area + Seattle/LA history + US Remote
@@ -146,7 +146,6 @@ def test_distill_erik_resume_only_blocks_current_employers_and_infers_profile() 
         "min_triage_score",
         "reapply_cooldown_days",
         "max_applications_per_day",
-        "max_per_host_per_hour",
         "min_host_delay_seconds",
         "submit_default_mode",
         "source",

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+import yaml
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -39,6 +40,7 @@ from jobswarm.models import (
     ThresholdRules,
     TitleRules,
 )
+from jobswarm.scope import evaluate_scope
 from jobswarm.untrusted import sanitize_text, wrap_untrusted
 
 DEFAULT_DATABASE_URL = "postgresql://jobswarm:jobswarm@127.0.0.1:5432/jobswarm"
@@ -225,6 +227,20 @@ def strip_jd_boilerplate(text: str, max_chars: int = 6000) -> str:
     return cut.rstrip() + suffix
 
 
+EXTERNAL_ATS_ANSWER_GUIDELINES = (
+    "External ATS Answer Rules (MANDATORY when drafting job-application responses): "
+    "1) Summarize and stay concise: 2-4 crisp sentences (~50-110 words) for open-ended text boxes "
+    "(1-2 sentences for short fields). Pick only the 1-2 examples most relevant to the specific role and question. "
+    "2) Write for an external recruiter or hiring manager: NEVER cite internal repo names/slugs "
+    "(e.g. ai-scribe, ehr-integration, ai-insurance, couples-app), PR/issue numbers, file paths, "
+    "linter names, or obscure internal counts (e.g. LOC counts, raw test counts, file/artboard counts, hours spent). "
+    "3) Use plain company/product names (e.g. Chartflow, Stackline, a solo iOS app) and only simple, "
+    "immediately legible metrics/outcomes (e.g. 3-engineer team, daily production releases, 8-10x faster rendering, "
+    "replacing brittle browser automation with direct APIs). "
+    "4) Respect all truth_caveats strictly—never exaggerate solo vs. team ownership or rollout stage."
+)
+
+
 class JobSwarmDB:
     def __init__(
         self,
@@ -237,7 +253,7 @@ class JobSwarmDB:
         self.repo_root = repo_root if repo_root is not None else get_repo_root()
         self.db_path = db_path
         self.dsn = resolve_database_url(self.repo_root, dsn=dsn, db_path=db_path)
-        self.conn = psycopg.connect(self.dsn, row_factory=dict_row)
+        self.conn = psycopg.connect(self.dsn, row_factory=dict_row, autocommit=True)
         if init_schema:
             self._ensure_schema()
 
@@ -738,9 +754,9 @@ class JobSwarmDB:
                     preferred_locations, exclude_locations, allow_remote,
                     company_blocklist, priority_companies,
                     min_triage_score, reapply_cooldown_days, max_applications_per_day,
-                    max_per_host_per_hour, min_host_delay_seconds,
+                    min_host_delay_seconds,
                     submit_default_mode, source
-                ) VALUES (%s, true, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'yaml_seed')
+                ) VALUES (%s, true, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'yaml_seed')
                 ON CONFLICT (name) DO NOTHING
                 """,
                 (
@@ -755,7 +771,6 @@ class JobSwarmDB:
                     policy.thresholds.min_triage_score,
                     policy.thresholds.reapply_cooldown_days,
                     policy.thresholds.max_applications_per_day,
-                    policy.thresholds.max_per_host_per_hour,
                     policy.thresholds.min_host_delay_seconds,
                     policy.submit_policy.default_mode,
                 ),
@@ -770,7 +785,7 @@ class JobSwarmDB:
                    company_blocklist, priority_companies,
                    must_have_keywords, nice_to_have_keywords,
                    min_triage_score, reapply_cooldown_days, max_applications_per_day,
-                   max_per_host_per_hour, min_host_delay_seconds,
+                   min_host_delay_seconds,
                    submit_default_mode, source, seed_role_text, updated_at
             FROM targeting_filters
             WHERE is_active = true
@@ -808,7 +823,6 @@ class JobSwarmDB:
                 min_triage_score=float(row["min_triage_score"]),
                 reapply_cooldown_days=int(row["reapply_cooldown_days"]),
                 max_applications_per_day=int(row["max_applications_per_day"]),
-                max_per_host_per_hour=int(row["max_per_host_per_hour"]),
                 min_host_delay_seconds=float(row["min_host_delay_seconds"]),
             ),
             submit_policy=SubmitPolicy(default_mode=row["submit_default_mode"]),
@@ -831,7 +845,6 @@ class JobSwarmDB:
         min_triage_score: float = 7.0,
         reapply_cooldown_days: int = 90,
         max_applications_per_day: int = 15,
-        max_per_host_per_hour: int = 20,
         min_host_delay_seconds: float = 1.5,
         submit_default_mode: str = "stage",
         source: str = "manual",
@@ -851,10 +864,10 @@ class JobSwarmDB:
                     company_blocklist, priority_companies,
                     must_have_keywords, nice_to_have_keywords,
                     min_triage_score, reapply_cooldown_days, max_applications_per_day,
-                    max_per_host_per_hour, min_host_delay_seconds,
+                    min_host_delay_seconds,
                     submit_default_mode, source, seed_role_text, updated_at
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()
                 )
                 ON CONFLICT (name) DO UPDATE SET
                     is_active = EXCLUDED.is_active,
@@ -870,7 +883,6 @@ class JobSwarmDB:
                     min_triage_score = EXCLUDED.min_triage_score,
                     reapply_cooldown_days = EXCLUDED.reapply_cooldown_days,
                     max_applications_per_day = EXCLUDED.max_applications_per_day,
-                    max_per_host_per_hour = EXCLUDED.max_per_host_per_hour,
                     min_host_delay_seconds = EXCLUDED.min_host_delay_seconds,
                     submit_default_mode = EXCLUDED.submit_default_mode,
                     source = EXCLUDED.source,
@@ -881,7 +893,7 @@ class JobSwarmDB:
                           company_blocklist, priority_companies,
                           must_have_keywords, nice_to_have_keywords,
                           min_triage_score, reapply_cooldown_days, max_applications_per_day,
-                          max_per_host_per_hour, min_host_delay_seconds,
+                          min_host_delay_seconds,
                           submit_default_mode, source, seed_role_text, updated_at
                 """,
                 (
@@ -899,7 +911,6 @@ class JobSwarmDB:
                     min_triage_score,
                     reapply_cooldown_days,
                     max_applications_per_day,
-                    max_per_host_per_hour,
                     min_host_delay_seconds,
                     submit_default_mode,
                     source,
@@ -912,6 +923,449 @@ class JobSwarmDB:
                 "min_triage_score": float(row["min_triage_score"]),
                 "updated_at": _to_iso(row["updated_at"]),
             }
+
+    def rescope_discovered_jobs(
+        self,
+        policy: TargetingPolicy,
+        *,
+        include_triaged: bool = False,
+    ) -> dict[str, int]:
+        """Re-evaluate Scope Gate across discovered/scoped_out (and optionally triaged) jobs."""
+        target_statuses = (
+            ("discovered", "scoped_out", "triaged")
+            if include_triaged
+            else ("discovered", "scoped_out")
+        )
+        rows = self.conn.execute(
+            """
+            SELECT j.id AS job_id, c.name AS company_name, j.title, j.location,
+                   a.id AS application_id, a.status, a.scope_allowed,
+                   a.scope_reasons, a.priority_boost
+            FROM jobs j
+            JOIN companies c ON c.id = j.company_id
+            JOIN applications a ON a.job_id = j.id
+            WHERE a.status = ANY(%s)
+            ORDER BY j.id ASC
+            """,
+            (list(target_statuses),),
+        ).fetchall()
+
+        stats = {
+            "evaluated": len(rows),
+            "in_scope": 0,
+            "scoped_out": 0,
+            "moved_to_scoped_out": 0,
+            "restored_to_discovered": 0,
+            "unchanged": 0,
+        }
+
+        with self.conn.transaction():
+            for row in rows:
+                old_status = str(row["status"])
+                company = str(row["company_name"])
+                title = str(row["title"])
+                location = str(row["location"])
+                recently_applied = self.has_recent_application(
+                    company, title, policy.thresholds.reapply_cooldown_days
+                )
+                verdict = evaluate_scope(
+                    company=company,
+                    title=title,
+                    location=location,
+                    policy=policy,
+                    recently_applied=recently_applied,
+                )
+
+                if verdict.allowed:
+                    stats["in_scope"] += 1
+                    new_status = "discovered" if old_status in ("discovered", "scoped_out") else old_status
+                else:
+                    stats["scoped_out"] += 1
+                    new_status = "scoped_out"
+
+                if new_status != old_status:
+                    if new_status == "scoped_out":
+                        stats["moved_to_scoped_out"] += 1
+                    elif old_status == "scoped_out" and new_status == "discovered":
+                        stats["restored_to_discovered"] += 1
+                else:
+                    stats["unchanged"] += 1
+
+                scope_changed = (
+                    new_status != old_status
+                    or bool(row["scope_allowed"]) != verdict.allowed
+                    or list(row["scope_reasons"] or []) != verdict.reasons
+                    or bool(row["priority_boost"]) != verdict.priority_boost
+                )
+                if scope_changed:
+                    app_id = int(row["application_id"])
+                    self.conn.execute(
+                        """
+                        UPDATE applications
+                        SET status = %s,
+                            scope_allowed = %s,
+                            scope_reasons = %s,
+                            priority_boost = %s,
+                            updated_at = now()
+                        WHERE id = %s
+                        """,
+                        (
+                            new_status,
+                            verdict.allowed,
+                            Jsonb(verdict.reasons),
+                            verdict.priority_boost,
+                            app_id,
+                        ),
+                    )
+                    if new_status != old_status:
+                        self._log_event(
+                            app_id,
+                            f"rescope:{old_status}->{new_status}",
+                            "rescope",
+                            {
+                                "scope_allowed": verdict.allowed,
+                                "scope_reasons": verdict.reasons,
+                            },
+                        )
+
+        return stats
+
+    # ------------------------------------------------------------------
+    # Candidate Context Onboarding (Discovery Prompts & Achievements)
+    # ------------------------------------------------------------------
+
+    def seed_candidate_context_from_yaml(self, path: Path) -> dict[str, int]:
+        """Idempotently seed discovery prompts (preserving non-empty answers) & achievements."""
+        if not path.is_file():
+            raise FileNotFoundError(f"Candidate context YAML not found: {path}")
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError(f"Expected YAML mapping in {path}, got {type(raw).__name__}")
+
+        prompts = raw.get("discovery_prompts")
+        achievements = raw.get("achievements")
+        if not isinstance(prompts, list) or not isinstance(achievements, list):
+            raise ValueError(f"{path} must define list fields 'discovery_prompts' and 'achievements'")
+
+        prompts_seeded = 0
+        achievements_seeded = 0
+
+        with self.conn.transaction():
+            for idx, item in enumerate(prompts):
+                if not isinstance(item, dict):
+                    raise ValueError(f"discovery_prompts[{idx}] must be a mapping")
+                prompt_key = str(item["prompt_key"]).strip()
+                category = str(item["category"]).strip()
+                question = str(item["question"]).strip()
+                rubric_guidance = str(item["rubric_guidance"]).strip()
+                if not prompt_key or not category or not question or not rubric_guidance:
+                    raise ValueError(f"discovery_prompts[{idx}] missing required non-empty fields")
+                evidence_hints = [
+                    str(h).strip() for h in (item.get("evidence_hints") or []) if str(h).strip()
+                ]
+                answer = str(item.get("answer") or "").strip()
+                sort_order = int(item.get("sort_order", idx + 1))
+
+                self.conn.execute(
+                    """
+                    INSERT INTO candidate_context_prompts (
+                        prompt_key, category, question, rubric_guidance,
+                        evidence_hints, answer, sort_order
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (prompt_key) DO UPDATE SET
+                        category = EXCLUDED.category,
+                        question = EXCLUDED.question,
+                        rubric_guidance = EXCLUDED.rubric_guidance,
+                        evidence_hints = EXCLUDED.evidence_hints,
+                        answer = CASE
+                            WHEN candidate_context_prompts.answer <> '' THEN candidate_context_prompts.answer
+                            ELSE EXCLUDED.answer
+                        END,
+                        sort_order = EXCLUDED.sort_order,
+                        updated_at = now()
+                    """,
+                    (
+                        prompt_key,
+                        category,
+                        question,
+                        rubric_guidance,
+                        Jsonb(evidence_hints),
+                        answer,
+                        sort_order,
+                    ),
+                )
+                prompts_seeded += 1
+
+            for idx, item in enumerate(achievements):
+                if not isinstance(item, dict):
+                    raise ValueError(f"achievements[{idx}] must be a mapping")
+                slug = str(item["slug"]).strip()
+                title = str(item["title"]).strip()
+                project_or_company = str(item["project_or_company"]).strip()
+                category = str(item["category"]).strip()
+                summary = str(item["summary"]).strip()
+                if not slug or not title or not project_or_company or not category or not summary:
+                    raise ValueError(f"achievements[{idx}] missing required non-empty fields")
+                tags = [str(t).strip() for t in (item.get("tags") or []) if str(t).strip()]
+
+                self.conn.execute(
+                    """
+                    INSERT INTO candidate_achievements (
+                        slug, title, project_or_company, timeframe, category,
+                        summary, technical_details, impact, truth_caveats, tags, source_ref
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (slug) DO UPDATE SET
+                        title = EXCLUDED.title,
+                        project_or_company = EXCLUDED.project_or_company,
+                        timeframe = EXCLUDED.timeframe,
+                        category = EXCLUDED.category,
+                        summary = EXCLUDED.summary,
+                        technical_details = EXCLUDED.technical_details,
+                        impact = EXCLUDED.impact,
+                        truth_caveats = EXCLUDED.truth_caveats,
+                        tags = EXCLUDED.tags,
+                        source_ref = EXCLUDED.source_ref,
+                        updated_at = now()
+                    """,
+                    (
+                        slug,
+                        title,
+                        project_or_company,
+                        str(item.get("timeframe") or "").strip(),
+                        category,
+                        summary,
+                        str(item.get("technical_details") or "").strip(),
+                        str(item.get("impact") or "").strip(),
+                        str(item.get("truth_caveats") or "").strip(),
+                        Jsonb(tags),
+                        str(item.get("source_ref") or "").strip(),
+                    ),
+                )
+                achievements_seeded += 1
+
+        return {"prompts_seeded": prompts_seeded, "achievements_seeded": achievements_seeded}
+
+    def list_context_prompts(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """
+            SELECT id, prompt_key, category, question, rubric_guidance,
+                   evidence_hints, answer, sort_order, updated_at
+            FROM candidate_context_prompts
+            ORDER BY sort_order ASC, id ASC
+            """
+        ).fetchall()
+        return [
+            {
+                **r,
+                "evidence_hints": list(r["evidence_hints"] or []),
+                "updated_at": _to_iso(r["updated_at"]),
+            }
+            for r in rows
+        ]
+
+    def set_context_prompt_answer(self, prompt_key: str, answer: str) -> dict[str, Any]:
+        key = prompt_key.strip()
+        if not key:
+            raise ValueError("prompt_key must be non-empty")
+        with self.conn.transaction():
+            row = self.conn.execute(
+                """
+                UPDATE candidate_context_prompts
+                SET answer = %s, updated_at = now()
+                WHERE prompt_key = %s
+                RETURNING id, prompt_key, category, question, rubric_guidance,
+                          evidence_hints, answer, sort_order, updated_at
+                """,
+                (answer.strip(), key),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Context prompt {key!r} not found")
+            return {
+                **row,
+                "evidence_hints": list(row["evidence_hints"] or []),
+                "updated_at": _to_iso(row["updated_at"]),
+            }
+
+    def list_achievements(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """
+            SELECT id, slug, title, project_or_company, timeframe, category,
+                   summary, technical_details, impact, truth_caveats, tags,
+                   source_ref, created_at, updated_at
+            FROM candidate_achievements
+            ORDER BY id ASC
+            """
+        ).fetchall()
+        return [
+            {
+                **r,
+                "tags": list(r["tags"] or []),
+                "created_at": _to_iso(r["created_at"]),
+                "updated_at": _to_iso(r["updated_at"]),
+            }
+            for r in rows
+        ]
+
+    def upsert_achievement(
+        self,
+        *,
+        slug: str,
+        title: str,
+        project_or_company: str,
+        category: str,
+        summary: str,
+        timeframe: str = "",
+        technical_details: str = "",
+        impact: str = "",
+        truth_caveats: str = "",
+        tags: list[str] | None = None,
+        source_ref: str = "",
+    ) -> dict[str, Any]:
+        clean_slug = slug.strip()
+        clean_title = title.strip()
+        clean_project = project_or_company.strip()
+        clean_category = category.strip()
+        clean_summary = summary.strip()
+        if not clean_slug or not clean_title or not clean_project or not clean_category or not clean_summary:
+            raise ValueError("slug, title, project_or_company, category, and summary must be non-empty")
+        clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
+
+        with self.conn.transaction():
+            row = self.conn.execute(
+                """
+                INSERT INTO candidate_achievements (
+                    slug, title, project_or_company, timeframe, category,
+                    summary, technical_details, impact, truth_caveats, tags, source_ref
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (slug) DO UPDATE SET
+                    title = EXCLUDED.title,
+                    project_or_company = EXCLUDED.project_or_company,
+                    timeframe = EXCLUDED.timeframe,
+                    category = EXCLUDED.category,
+                    summary = EXCLUDED.summary,
+                    technical_details = EXCLUDED.technical_details,
+                    impact = EXCLUDED.impact,
+                    truth_caveats = EXCLUDED.truth_caveats,
+                    tags = EXCLUDED.tags,
+                    source_ref = EXCLUDED.source_ref,
+                    updated_at = now()
+                RETURNING id, slug, title, project_or_company, timeframe, category,
+                          summary, technical_details, impact, truth_caveats, tags,
+                          source_ref, created_at, updated_at
+                """,
+                (
+                    clean_slug,
+                    clean_title,
+                    clean_project,
+                    timeframe.strip(),
+                    clean_category,
+                    clean_summary,
+                    technical_details.strip(),
+                    impact.strip(),
+                    truth_caveats.strip(),
+                    Jsonb(clean_tags),
+                    source_ref.strip(),
+                ),
+            ).fetchone()
+            assert row is not None
+            return {
+                **row,
+                "tags": list(row["tags"] or []),
+                "created_at": _to_iso(row["created_at"]),
+                "updated_at": _to_iso(row["updated_at"]),
+            }
+
+    def delete_achievement(self, achievement_id: int) -> bool:
+        with self.conn.transaction():
+            cur = self.conn.execute(
+                "DELETE FROM candidate_achievements WHERE id = %s",
+                (achievement_id,),
+            )
+            return cur.rowcount > 0
+
+    def render_candidate_context_block(self, max_chars: int = 5000) -> str:
+        """Render answered discovery prompts and verified achievements as compact agent context."""
+        if max_chars <= 0:
+            raise ValueError(f"max_chars must be positive, got {max_chars}")
+
+        answered_prompts = [
+            p for p in self.list_context_prompts() if str(p.get("answer") or "").strip()
+        ]
+        achievements = self.list_achievements()
+        if not answered_prompts and not achievements:
+            return ""
+
+        lines: list[str] = [
+            "Candidate Context (background bank — synthesize concisely for external readers, never copy raw internal notes):",
+            EXTERNAL_ATS_ANSWER_GUIDELINES,
+        ]
+        prompts_header = "Personal Discovery Answers:"
+        ach_header = (
+            "Background Achievements Bank (distill to plain external outcomes; omit internal slugs/PRs/raw counts):"
+        )
+        overhead = (
+            sum(len(line) + 1 for line in lines)
+            + (len(prompts_header) + 1 if answered_prompts else 0)
+            + (len(ach_header) + 1 if achievements else 0)
+            + 16
+        )
+        avail = max(300, max_chars - overhead)
+
+        if answered_prompts and achievements:
+            prompts_budget = int(avail * 0.62)
+            ach_budget = avail - prompts_budget
+        elif answered_prompts:
+            prompts_budget = avail
+            ach_budget = 0
+        else:
+            prompts_budget = 0
+            ach_budget = avail
+
+        if answered_prompts:
+            lines.append(prompts_header)
+            per_prompt = max(60, prompts_budget // len(answered_prompts))
+            for p in answered_prompts:
+                prefix = f"- {p['prompt_key']}: "
+                ans_cap = max(32, per_prompt - len(prefix) - 1)
+                ans = sanitize_text(str(p["answer"]), flatten=True).strip()
+                if len(ans) > ans_cap:
+                    cut = ans[: max(1, ans_cap - 1)]
+                    sp = cut.rfind(" ")
+                    if sp >= int(ans_cap * 0.7):
+                        cut = cut[:sp]
+                    ans = cut.rstrip(" ,;:-") + "…"
+                lines.append(f"{prefix}{ans}")
+
+        if achievements:
+            lines.append(ach_header)
+            per_item = max(80, ach_budget // len(achievements))
+            sum_cap = max(40, int(per_item * 0.55))
+            meta_cap = max(20, int(per_item * 0.2))
+            for a in achievements:
+                tf = f" [{a['timeframe']}]" if a.get("timeframe") else ""
+                summary = sanitize_text(str(a["summary"]), flatten=True).strip()[:sum_cap]
+                impact = sanitize_text(str(a.get("impact") or ""), flatten=True).strip()[:meta_cap]
+                caveat = sanitize_text(str(a.get("truth_caveats") or ""), flatten=True).strip()[:meta_cap]
+                entry = f"- {a['title']} ({a['project_or_company']}{tf}): {summary}"
+                if impact and len(entry) + len(impact) + 10 <= per_item - 1:
+                    entry += f" Impact: {impact}"
+                if caveat and len(entry) + len(caveat) + 10 <= per_item - 1:
+                    entry += f" Caveat: {caveat}"
+                if len(entry) > per_item - 1:
+                    entry = entry[: per_item - 2].rstrip(" ,;:-") + "…"
+                lines.append(entry)
+
+        rendered = "\n".join(lines).strip()
+        if len(rendered) <= max_chars:
+            return rendered
+
+        suffix = "\n... [trimmed]"
+        budget = max(1, max_chars - len(suffix))
+        cut = rendered[:budget]
+        boundary = max(cut.rfind("\n"), cut.rfind(" "))
+        if boundary >= int(budget * 0.7):
+            cut = cut[:boundary]
+        return cut.rstrip() + suffix
 
     # ------------------------------------------------------------------
     # Application Graph Queries & Transitions
@@ -1003,6 +1457,7 @@ class JobSwarmDB:
             "submitted_at": _to_iso(row["submitted_at"]),
             "jd_untrusted": wrap_untrusted("job_description", row["jd_text"], max_chars=24000),
             "lessons_block": self.render_lessons_block(row["company_name"]),
+            "candidate_context_block": self.render_candidate_context_block(),
             "artifacts": artifacts,
             "side_questions": open_questions,
         }

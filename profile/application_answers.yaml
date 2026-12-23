@@ -28,20 +28,20 @@ employment:
 
 work_authorization:
   # Fill these explicitly before running live ATS submissions.
-  authorized_in_us: null          # true / false
-  requires_sponsorship: null      # true / false
-  willing_to_relocate: null       # true / false
+  authorized_in_us: true
+  requires_sponsorship: false
+  willing_to_relocate: true
 
 compensation:
-  desired_base_usd: null          # e.g. 200000
+  desired_base_usd: 200000
   desired_total_comp_usd: null
 
 eeo_voluntary:
-  # Set to exact preference or "Decline to self-identify"
-  gender: null
-  race_ethnicity: null
-  veteran_status: null
-  disability_status: null
+  # Exact voluntary EEO preferences provided by candidate.
+  gender: "Male"
+  race_ethnicity: "Asian"         # Chinese
+  veteran_status: "I am not a protected veteran"
+  disability_status: "No, I do not have a disability and have not had one in the past"
 
 standard_prompts:
   how_did_you_hear: "Company Careers Page"

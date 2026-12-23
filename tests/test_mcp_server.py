@@ -1,0 +1,435 @@
+"""Unit & PostgreSQL integration tests for the JobSwarm stdio MCP server."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any, Iterator
+
+import pytest
+
+from jobswarm.db import DEFAULT_TEST_DATABASE_URL, JobSwarmDB
+from jobswarm.mcp_server import (
+    DEFAULT_PROTOCOL_VERSION,
+    INVALID_PARAMS,
+    PARSE_ERROR,
+    RESOURCE_NOT_FOUND,
+    JobSwarmMCPServer,
+    serve_stdio,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+EXPECTED_TOOLS = {
+    "jobswarm_status",
+    "jobswarm_list_boards",
+    "jobswarm_add_board",
+    "jobswarm_discover",
+    "jobswarm_rescope",
+    "jobswarm_check_dedupe",
+    "jobswarm_list_jobs",
+    "jobswarm_get_job",
+    "jobswarm_save_triage_batch",
+    "jobswarm_verify_resume",
+    "jobswarm_get_filters",
+    "jobswarm_update_filters",
+    "jobswarm_distill_filters",
+    "jobswarm_get_candidate_context",
+    "jobswarm_answer_context_prompt",
+    "jobswarm_onboarding_next",
+    "jobswarm_add_achievement",
+    "jobswarm_prepare_swarm_run",
+}
+
+
+@pytest.fixture()
+def pg_db() -> Iterator[JobSwarmDB]:
+    with JobSwarmDB(dsn=DEFAULT_TEST_DATABASE_URL, repo_root=REPO_ROOT) as db:
+        with db.conn.transaction():
+            db.conn.execute(
+                "TRUNCATE TABLE daily_budget_reservations, host_hits, lessons, "
+                "side_questions, artifacts, application_events, applications, "
+                "dedupe_aliases, jobs, companies, job_boards, targeting_filters, "
+                "candidate_context_prompts, candidate_achievements "
+                "RESTART IDENTITY CASCADE"
+            )
+        yield db
+
+
+def _call_tool(server: JobSwarmMCPServer, name: str, arguments: dict[str, Any] | None = None) -> tuple[dict[str, Any], bool]:
+    resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 100,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments or {}},
+        }
+    )
+    assert resp is not None
+    assert "result" in resp, f"Unexpected JSON-RPC error: {resp}"
+    result = resp["result"]
+    payload = json.loads(result["content"][0]["text"])
+    return payload, bool(result["isError"])
+
+
+def test_initialize_ping_and_notifications() -> None:
+    server = JobSwarmMCPServer(repo_root=REPO_ROOT, dsn=DEFAULT_TEST_DATABASE_URL)
+
+    init_resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "pytest", "version": "1.0"},
+            },
+        }
+    )
+    assert init_resp == {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "protocolVersion": "2025-03-26",
+            "serverInfo": {"name": "jobswarm", "version": "0.1.0"},
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+        },
+    }
+
+    init_legacy = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05"},
+        }
+    )
+    assert init_legacy is not None
+    assert init_legacy["result"]["protocolVersion"] == "2024-11-05"
+
+    init_unknown = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "initialize",
+            "params": {"protocolVersion": "1999-01-01"},
+        }
+    )
+    assert init_unknown is not None
+    assert init_unknown["result"]["protocolVersion"] == DEFAULT_PROTOCOL_VERSION
+
+    notif_resp = server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert notif_resp is None
+    assert server._initialized is True
+
+    ping_resp = server.handle_message({"jsonrpc": "2.0", "id": 4, "method": "ping"})
+    assert ping_resp == {"jsonrpc": "2.0", "id": 4, "result": {}}
+
+
+def test_tools_list_has_all_16_valid_schemas() -> None:
+    server = JobSwarmMCPServer(repo_root=REPO_ROOT, dsn=DEFAULT_TEST_DATABASE_URL)
+    resp = server.handle_message({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+    assert resp is not None
+    tools = resp["result"]["tools"]
+    names = [t["name"] for t in tools]
+    assert len(names) == len(EXPECTED_TOOLS)
+    assert set(names) == EXPECTED_TOOLS
+
+    for tool in tools:
+        assert isinstance(tool["description"], str) and tool["description"].strip()
+        schema = tool["inputSchema"]
+        assert schema["type"] == "object"
+        assert isinstance(schema["properties"], dict)
+        assert isinstance(schema["required"], list)
+        assert schema["additionalProperties"] is False
+        for req_key in schema["required"]:
+            assert req_key in schema["properties"]
+
+
+def test_resources_list_and_read(pg_db: JobSwarmDB) -> None:
+    pg_db.seed_candidate_context_from_yaml(REPO_ROOT / "profile" / "candidate_context.yaml")
+    server = JobSwarmMCPServer(repo_root=REPO_ROOT, dsn=DEFAULT_TEST_DATABASE_URL)
+
+    list_resp = server.handle_message({"jsonrpc": "2.0", "id": 20, "method": "resources/list"})
+    assert list_resp is not None
+    uris = {r["uri"] for r in list_resp["result"]["resources"]}
+    assert uris == {
+        "jobswarm://profile/experience-bank",
+        "jobswarm://profile/candidate-context",
+        "jobswarm://filters/active",
+        "jobswarm://status",
+    }
+
+    exp_resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "resources/read",
+            "params": {"uri": "jobswarm://profile/experience-bank"},
+        }
+    )
+    assert exp_resp is not None
+    exp_content = exp_resp["result"]["contents"][0]
+    assert exp_content["mimeType"] == "text/yaml"
+    assert "contact:" in exp_content["text"]
+
+    for uri in (
+        "jobswarm://profile/candidate-context",
+        "jobswarm://filters/active",
+        "jobswarm://status",
+    ):
+        r_resp = server.handle_message(
+            {"jsonrpc": "2.0", "id": 22, "method": "resources/read", "params": {"uri": uri}}
+        )
+        assert r_resp is not None
+        content = r_resp["result"]["contents"][0]
+        assert content["mimeType"] == "application/json"
+        parsed = json.loads(content["text"])
+        assert parsed["ok"] is True
+
+    missing_resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 23,
+            "method": "resources/read",
+            "params": {"uri": "jobswarm://unknown"},
+        }
+    )
+    assert missing_resp is not None
+    assert missing_resp["error"]["code"] == RESOURCE_NOT_FOUND
+
+
+def test_prompts_list_and_get() -> None:
+    server = JobSwarmMCPServer(repo_root=REPO_ROOT, dsn=DEFAULT_TEST_DATABASE_URL)
+
+    list_resp = server.handle_message({"jsonrpc": "2.0", "id": 30, "method": "prompts/list"})
+    assert list_resp is not None
+    prompt_names = {p["name"] for p in list_resp["result"]["prompts"]}
+    assert {"swarm_discover_and_tailor", "onboard_profile"} <= prompt_names
+
+    get_resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "prompts/get",
+            "params": {
+                "name": "swarm_discover_and_tailor",
+                "arguments": {"company": "Temporal", "limit": "12"},
+            },
+        }
+    )
+    assert get_resp is not None
+    msg_text = get_resp["result"]["messages"][0]["content"]["text"]
+    assert "Temporal" in msg_text
+    assert "jobswarm_prepare_swarm_run" in msg_text
+
+    bad_resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 32,
+            "method": "prompts/get",
+            "params": {"name": "nonexistent"},
+        }
+    )
+    assert bad_resp is not None
+    assert bad_resp["error"]["code"] == INVALID_PARAMS
+
+
+def test_tools_call_status_dedupe_context_and_prepare_swarm_run(pg_db: JobSwarmDB) -> None:
+    pg_db.seed_candidate_context_from_yaml(REPO_ROOT / "profile" / "candidate_context.yaml")
+    pg_db.upsert_board(
+        company="Temporal",
+        provider="ashby",
+        slug="temporal",
+        board_url="https://jobs.ashbyhq.com/temporal",
+    )
+
+    disc_jid, _, _ = pg_db.upsert_job_and_application(
+        company="Temporal",
+        provider="ashby",
+        external_id="temp-1",
+        title="Senior Software Engineer",
+        location="San Francisco, CA",
+        url="https://jobs.ashbyhq.com/temporal/temp-1",
+        jd_text="Build durable workflow orchestration in Go and TypeScript.",
+        raw_metadata={},
+        scope_allowed=True,
+        scope_reasons=[],
+        priority_boost=True,
+        default_submit_mode="stage",
+    )
+    triaged_jid, _, _ = pg_db.upsert_job_and_application(
+        company="Stripe",
+        provider="greenhouse",
+        external_id="stripe-1",
+        title="Senior Backend Engineer",
+        location="Remote",
+        url="https://boards.greenhouse.io/stripe/jobs/stripe-1",
+        jd_text="Build distributed payment systems.",
+        raw_metadata={},
+        scope_allowed=True,
+        scope_reasons=[],
+        priority_boost=True,
+        default_submit_mode="stage",
+    )
+    pg_db.save_triage(
+        triaged_jid,
+        score=8.8,
+        rationale="Strong distributed backend match.",
+        matched_keywords=["Go", "PostgreSQL"],
+        missing_keywords=[],
+        min_score=7.0,
+    )
+
+    server = JobSwarmMCPServer(repo_root=REPO_ROOT, dsn=DEFAULT_TEST_DATABASE_URL)
+
+    # 1. jobswarm_status
+    status_payload, is_err = _call_tool(server, "jobswarm_status")
+    assert is_err is False
+    assert status_payload["ok"] is True
+    assert status_payload["backend"] == "postgresql"
+    assert status_payload["total_jobs"] == 2
+    assert status_payload["counts_by_status"] == {"discovered": 1, "triaged": 1}
+    assert status_payload["enabled_boards"] == 1
+    assert status_payload["onboarding"]["total_prompts"] == 12
+    assert status_payload["onboarding"]["answered_prompts"] == 12
+    assert status_payload["onboarding"]["achievements_count"] == 8
+
+    # 2. jobswarm_check_dedupe (hit + miss)
+    dedupe_hit, is_err = _call_tool(
+        server,
+        "jobswarm_check_dedupe",
+        {"url": "https://jobs.ashbyhq.com/temporal/temp-1?utm_source=linkedin"},
+    )
+    assert is_err is False
+    assert dedupe_hit["duplicate"] is True
+    assert dedupe_hit["matched_by"] == "canonical_url"
+    assert dedupe_hit["job_id"] == disc_jid
+
+    dedupe_miss, is_err = _call_tool(
+        server,
+        "jobswarm_check_dedupe",
+        {"company": "Acme", "title": "Nonexistent Role"},
+    )
+    assert is_err is False
+    assert dedupe_miss["duplicate"] is False
+
+    # 3. jobswarm_get_candidate_context + jobswarm_answer_context_prompt
+    ctx_payload, is_err = _call_tool(server, "jobswarm_get_candidate_context")
+    assert is_err is False
+    assert ctx_payload["total_prompts"] == 12
+    assert ctx_payload["answered_count"] == 12
+    assert "External ATS Answer Rules" in ctx_payload["external_answer_guidelines"]
+    assert "External ATS Answer Rules" in ctx_payload["rendered_context_block"]
+    assert len(ctx_payload["achievements"]) == 8
+
+    # Clear one prompt to verify unanswered tracking + answering via MCP
+    pg_db.set_context_prompt_answer("standout_edge", "")
+    ctx_missing, _ = _call_tool(server, "jobswarm_get_candidate_context")
+    assert ctx_missing["answered_count"] == 11
+    assert ctx_missing["unanswered_keys"] == ["standout_edge"]
+
+    ans_payload, is_err = _call_tool(
+        server,
+        "jobswarm_answer_context_prompt",
+        {
+            "prompt_key": "standout_edge",
+            "answer": "High-velocity AI harness engineering paired with real PG18 RLS and KMS rigor.",
+        },
+    )
+    assert is_err is False
+    assert "PG18 RLS" in ans_payload["prompt"]["answer"]
+
+    ctx_after, _ = _call_tool(server, "jobswarm_get_candidate_context")
+    assert ctx_after["answered_count"] == 12
+
+    # 4. jobswarm_prepare_swarm_run (triage, tailor, full)
+    prep_triage, is_err = _call_tool(
+        server,
+        "jobswarm_prepare_swarm_run",
+        {"stage": "triage", "limit": 20, "batch_size": 4},
+    )
+    assert is_err is False
+    assert prep_triage["ready"] is True
+    assert prep_triage["eligible_job_ids"] == [disc_jid]
+    assert prep_triage["script_path"].endswith("workflows/discover_and_triage.py")
+    assert prep_triage["args"]["run_discover"] is False
+    assert prep_triage["args"]["job_ids"] == [disc_jid]
+    assert prep_triage["args"]["batch_size"] == 4
+    assert prep_triage["run_workflow_payload"]["ScriptPath"] == prep_triage["script_path"]
+
+    prep_tailor, is_err = _call_tool(
+        server,
+        "jobswarm_prepare_swarm_run",
+        {"stage": "tailor", "limit": 10},
+    )
+    assert is_err is False
+    assert prep_tailor["ready"] is True
+    assert prep_tailor["eligible_job_ids"] == [triaged_jid]
+    assert prep_tailor["script_path"].endswith("workflows/tailor_batch.py")
+    assert prep_tailor["args"]["job_ids"] == [triaged_jid]
+
+    prep_full, is_err = _call_tool(
+        server,
+        "jobswarm_prepare_swarm_run",
+        {"stage": "full", "limit": 40, "batch_size": 8},
+    )
+    assert is_err is False
+    assert prep_full["ready"] is True
+    assert len(prep_full["pipeline_stages"]) == 3
+    assert prep_full["recommended_settings"]["stage_counts"] == {
+        "discovered": 1,
+        "triaged": 1,
+        "verified": 0,
+    }
+
+
+def test_stdio_loop_handles_roundtrip_and_errors(pg_db: JobSwarmDB) -> None:
+    lines = [
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
+        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        "{not-valid-json",
+        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "unknown_tool"}}),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "jobswarm_get_job", "arguments": {"job_id": 999999}},
+            }
+        ),
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "jobswarm_status", "arguments": {"unexpected_key": True}},
+            }
+        ),
+    ]
+    stdin_buf = io.StringIO("\n".join(lines) + "\n")
+    stdout_buf = io.StringIO()
+
+    serve_stdio(
+        stdin=stdin_buf,
+        stdout=stdout_buf,
+        repo_root=REPO_ROOT,
+        dsn=DEFAULT_TEST_DATABASE_URL,
+    )
+
+    responses = [json.loads(line) for line in stdout_buf.getvalue().splitlines() if line.strip()]
+    # notification produces no response, so 5 responses total
+    assert len(responses) == 5
+    assert responses[0]["id"] == 1
+    assert responses[0]["result"]["serverInfo"]["name"] == "jobswarm"
+    assert responses[1]["error"]["code"] == PARSE_ERROR
+    assert responses[2]["id"] == 2
+    assert responses[2]["error"]["code"] == INVALID_PARAMS
+    assert responses[3]["id"] == 3
+    assert responses[3]["result"]["isError"] is True
+    assert "KeyError" in responses[3]["result"]["content"][0]["text"]
+    assert responses[4]["id"] == 4
+    assert responses[4]["result"]["isError"] is True
+    assert "ValidationError" in responses[4]["result"]["content"][0]["text"]

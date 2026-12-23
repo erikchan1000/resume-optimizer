@@ -236,7 +236,6 @@ CREATE TABLE IF NOT EXISTS targeting_filters (
     min_triage_score numeric(4,1) NOT NULL DEFAULT 7.0,
     reapply_cooldown_days integer NOT NULL DEFAULT 90,
     max_applications_per_day integer NOT NULL DEFAULT 15,
-    max_per_host_per_hour integer NOT NULL DEFAULT 20,
     min_host_delay_seconds double precision NOT NULL DEFAULT 1.5,
     submit_default_mode text NOT NULL DEFAULT 'stage',
     source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'yaml_seed', 'resume_auto')),
@@ -247,3 +246,42 @@ CREATE TABLE IF NOT EXISTS targeting_filters (
 CREATE INDEX IF NOT EXISTS idx_targeting_filters_active
     ON targeting_filters (is_active, updated_at DESC)
     WHERE is_active = true;
+
+-- ============================================================================
+-- CANDIDATE CONTEXT ONBOARDING: discovery prompts & verified achievements
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS candidate_context_prompts (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    prompt_key text NOT NULL UNIQUE,
+    category text NOT NULL,
+    question text NOT NULL,
+    rubric_guidance text NOT NULL,
+    evidence_hints jsonb NOT NULL DEFAULT '[]'::jsonb,
+    answer text NOT NULL DEFAULT '',
+    sort_order integer NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_candidate_context_prompts_order
+    ON candidate_context_prompts (sort_order ASC, id ASC);
+
+CREATE TABLE IF NOT EXISTS candidate_achievements (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    slug text NOT NULL UNIQUE,
+    title text NOT NULL,
+    project_or_company text NOT NULL,
+    timeframe text NOT NULL DEFAULT '',
+    category text NOT NULL,
+    summary text NOT NULL,
+    technical_details text NOT NULL DEFAULT '',
+    impact text NOT NULL DEFAULT '',
+    truth_caveats text NOT NULL DEFAULT '',
+    tags jsonb NOT NULL DEFAULT '[]'::jsonb,
+    source_ref text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_candidate_achievements_category
+    ON candidate_achievements (category, id ASC);

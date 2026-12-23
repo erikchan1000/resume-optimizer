@@ -71,7 +71,6 @@ class DistilledFilters(StrictModel):
             "min_triage_score": self.min_triage_score,
             "reapply_cooldown_days": thresholds.reapply_cooldown_days if thresholds else 90,
             "max_applications_per_day": thresholds.max_applications_per_day if thresholds else 15,
-            "max_per_host_per_hour": thresholds.max_per_host_per_hour if thresholds else 20,
             "min_host_delay_seconds": thresholds.min_host_delay_seconds if thresholds else 1.5,
             "submit_default_mode": submit_mode,
             "source": source,
@@ -357,9 +356,9 @@ def _infer_seniority(bank: ExperienceBank, yoe: float) -> tuple[SeniorityLevel, 
     )
 
     if has_staff_or_principal or yoe >= 7.0:
-        return "staff", True
+        return "staff", False
     if has_cto_or_founding or has_senior_or_lead or yoe >= 3.0:
-        return "senior", has_cto_or_founding or yoe >= 3.5
+        return "senior", False
     if yoe >= 1.5:
         return "mid", False
     return "entry", False
@@ -480,7 +479,8 @@ def _seed_title_variants(title: str) -> list[str]:
     ).strip()
     if stripped_level and stripped_level != low:
         variants.append(f"senior {stripped_level}")
-        variants.append(f"staff {stripped_level}")
+        if _contains_token(low, "staff"):
+            variants.append(f"staff {stripped_level}")
         variants.append(stripped_level)
     elif low and not low.startswith(("senior ", "staff ")):
         variants.append(f"senior {low}")
@@ -567,10 +567,13 @@ def distill_filters_from_resume(
 ) -> DistilledFilters:
     """Deterministically distill Postgres targeting filters from `ExperienceBank` (+ optional seed role)."""
     yoe, auto_blocklist = _compute_experience_months_and_blocklist(bank)
-    seniority, include_staff = _infer_seniority(bank, yoe)
+    seniority, _include_staff = _infer_seniority(bank, yoe)
 
     resolved_seed_title = _extract_seed_title(seed_title, seed_job_text)
     seed_corpus = "\n".join(p for p in (resolved_seed_title, seed_job_text) if p).strip()
+    seed_requests_staff = bool(
+        resolved_seed_title and _contains_token(resolved_seed_title, "staff")
+    )
 
     core_domains = _detect_core_domains(bank, seed_corpus)
     domain_set = set(core_domains)
@@ -582,7 +585,7 @@ def distill_filters_from_resume(
 
     if seniority in ("senior", "staff"):
         include_titles.append("senior software engineer")
-        if include_staff:
+        if seed_requests_staff:
             include_titles.append("staff software engineer")
         if domain_set & {"distributed-systems", "workflow-orchestration", "multi-tenant-postgres"}:
             include_titles.extend([
@@ -623,9 +626,8 @@ def distill_filters_from_resume(
         exclude_titles.extend([
             "intern", "internship", "new grad", "university grad", "early career",
             "manager", "engineering manager", "director", "vp of", "vice president",
+            "staff", "principal", "distinguished", "fellow", "senior staff", "sr. staff",
         ])
-    if seniority == "senior":
-        exclude_titles.extend(["senior staff", "sr. staff"])
     if "mobile-native" not in domain_set:
         exclude_titles.extend(["ios", "android", "ios engineer", "android engineer"])
     if "embedded-hardware" not in domain_set:

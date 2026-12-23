@@ -13,42 +13,21 @@ Safety invariants:
 from __future__ import annotations
 
 import json
+import os
 import re
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
-from playwright.sync_api import Frame, Page, sync_playwright
+from patchright.sync_api import Frame, Page, sync_playwright
 
 from jobswarm import get_repo_root
+from jobswarm.captcha import describe_blocker
 from jobswarm.db import JobSwarmDB, utc_now
 from jobswarm.egress import extract_host, pace_host
 from jobswarm.models import TargetingPolicy
 from jobswarm.untrusted import wrap_untrusted
-
-_CAPTCHA_SELECTORS = [
-    "iframe[src*='recaptcha']",
-    "iframe[src*='hcaptcha']",
-    "iframe[src*='turnstile']",
-    "iframe[src*='challenges.cloudflare.com']",
-    ".g-recaptcha",
-    ".h-captcha",
-    ".cf-turnstile",
-]
-
-_CAPTCHA_URL_PATTERNS = [
-    "recaptcha",
-    "hcaptcha",
-    "turnstile",
-    "challenges.cloudflare.com",
-]
-
-_BLOCKER_TEXT_PATTERNS = [
-    "verify you are human",
-    "just a moment...",
-    "checking your browser",
-    "attention required! | cloudflare",
-    "i'm not a robot",
-]
 
 _APPLY_TAB_PATTERNS = [
     re.compile(r"^apply\s+for\s+this\s+job$", re.I),
@@ -194,32 +173,13 @@ _EXTRACT_FIELDS_JS = """
 
 
 def _detect_blocker(page: Page) -> str | None:
-    """Check main frame AND every child iframe for CAPTCHA widgets or anti-bot walls."""
-    for frame in page.frames:
-        if frame.is_detached():
-            continue
-        frame_url = (frame.url or "").lower()
-        for pat in _CAPTCHA_URL_PATTERNS:
-            if pat in frame_url:
-                return f"CAPTCHA/anti-bot frame detected ({pat}) at {frame.url}"
+    """Return a blocker reason only when the page is ACTUALLY gated.
 
-        for sel in _CAPTCHA_SELECTORS:
-            try:
-                if frame.locator(sel).count() > 0:
-                    suffix = f" in frame {frame.url}" if frame != page.main_frame else ""
-                    return f"CAPTCHA/anti-bot widget detected ({sel}){suffix}"
-            except Exception:
-                continue
-
-        try:
-            body_lower = frame.locator("body").inner_text(timeout=2000).lower()
-        except Exception:
-            body_lower = ""
-        for pat in _BLOCKER_TEXT_PATTERNS:
-            if pat in body_lower:
-                suffix = f" in frame {frame.url}" if frame != page.main_frame else ""
-                return f"Anti-bot verification wall detected ({pat!r}){suffix}"
-    return None
+    Invisible reCAPTCHA Enterprise (Ashby) embeds iframes on every form but issues a
+    token silently to a real browser. We probe the page's own grecaptcha API for a
+    token and only fail closed on a displayed challenge/wall or refused token.
+    """
+    return describe_blocker(page)
 
 
 def _profile_dir(repo_root: Path | None = None, host: str | None = None) -> Path:
@@ -234,17 +194,185 @@ def _profile_dir(repo_root: Path | None = None, host: str | None = None) -> Path
     return p
 
 
+_LOCAL_CDP_SENTINELS = frozenset({"local", "off", "none", "false", "0"})
+
+
+def _read_dotenv_value(repo_root: Path, key: str) -> str | None:
+    env_path = repo_root / ".env"
+    if not env_path.is_file():
+        return None
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        k, v = stripped.split("=", 1)
+        if k.strip() == key:
+            val = v.strip().strip('"').strip("'")
+            return val or None
+    return None
+
+
+def resolve_cdp_url(
+    repo_root: Path | None = None,
+    *,
+    cdp_url: str | None = None,
+) -> str | None:
+    """Resolve remote CDP endpoint from explicit arg, JOBSWARM_CDP_URL env, or .env.
+
+    Pass `cdp_url="local"` (or set `JOBSWARM_CDP_URL=local` / `""`) to force local Chrome.
+    """
+    if cdp_url is not None:
+        cleaned = cdp_url.strip()
+        if not cleaned or cleaned.lower() in _LOCAL_CDP_SENTINELS:
+            return None
+        return cleaned
+
+    if "JOBSWARM_CDP_URL" in os.environ:
+        env_val = os.environ["JOBSWARM_CDP_URL"].strip()
+        if not env_val or env_val.lower() in _LOCAL_CDP_SENTINELS:
+            return None
+        return env_val
+
+    root = repo_root if repo_root is not None else get_repo_root()
+    dotenv_val = _read_dotenv_value(root, "JOBSWARM_CDP_URL")
+    if dotenv_val is None or dotenv_val.lower() in _LOCAL_CDP_SENTINELS:
+        return None
+    return dotenv_val
+
+
+@dataclass
+class BrowserSession:
+    context: Any
+    page: Page
+    is_cdp: bool
+    cdp_url: str | None = None
+    keep_open: bool = False
+
+
+def set_input_file_for_session(
+    loc: Any,
+    file_path: Path,
+    *,
+    is_cdp: bool,
+    timeout: int = 8000,
+) -> None:
+    """Upload a file reliably for both local Chrome and remote Docker CDP sessions."""
+    if is_cdp:
+        loc.set_input_files(
+            {
+                "name": file_path.name,
+                "mimeType": "application/pdf",
+                "buffer": file_path.read_bytes(),
+            },
+            timeout=timeout,
+        )
+        return
+    loc.set_input_files(str(file_path.resolve()), timeout=timeout)
+
+
+def set_file_chooser_for_session(
+    chooser: Any,
+    file_path: Path,
+    *,
+    is_cdp: bool,
+) -> None:
+    """Satisfy a native file chooser for both local Chrome and remote Docker CDP sessions."""
+    if is_cdp:
+        chooser.set_files(
+            {
+                "name": file_path.name,
+                "mimeType": "application/pdf",
+                "buffer": file_path.read_bytes(),
+            }
+        )
+        return
+    chooser.set_files(str(file_path.resolve()))
+
+
 def _launch_browser_context(p: Any, profile_dir: Path, *, headless: bool = True) -> Any:
-    """Launch persistent real-Chrome context in background-safe headless=new mode by default."""
+    """Launch Patchright + real Chrome headful (parked offscreen when background-safe).
+
+    Patchright's headless Chromium leaks `HeadlessChrome` in the UA and is refused a
+    reCAPTCHA token. Headful Chrome parked at an offscreen position keeps the process
+    background-safe while passing the invisible reCAPTCHA gate.
+    """
+    args = ["--window-position=-3000,-3000", "--window-size=1280,900"] if headless else []
     return p.chromium.launch_persistent_context(
         str(profile_dir),
         channel="chrome",
-        headless=headless,
-        args=["--disable-blink-features=AutomationControlled"],
-        viewport={"width": 1280, "height": 900},
+        headless=False,
+        no_viewport=True,
+        args=args,
         locale="en-US",
         timezone_id="America/Los_Angeles",
     )
+
+
+@contextmanager
+def open_browser_session(
+    p: Any,
+    profile_dir: Path,
+    *,
+    headless: bool = True,
+    cdp_url: str | None = None,
+    repo_root: Path | None = None,
+) -> Iterator[BrowserSession]:
+    """Open either a zero-focus Docker Xvfb CDP tab or a local browser context.
+
+    When JOBSWARM_CDP_URL (or explicit `cdp_url`) is configured, fail loudly if the
+    container is unreachable rather than silently popping a macOS window.
+    """
+    resolved_cdp = resolve_cdp_url(repo_root=repo_root, cdp_url=cdp_url)
+    if resolved_cdp:
+        try:
+            browser = p.chromium.connect_over_cdp(resolved_cdp, timeout=15000)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Cannot connect to Docker headful browser at {resolved_cdp}. "
+                f"Start it with `docker compose up -d browser` (or pass `--cdp-url local`). "
+                f"Underlying error: {exc}"
+            ) from exc
+
+        # Always use a fresh CDP browser context per session: the default persistent
+        # context accumulates cookies/storage across jobs, which lowers the reCAPTCHA
+        # Enterprise score until it refuses tokens (verified empirically on Ashby).
+        # Pass NO viewport/locale/timezone overrides — Playwright implements those with
+        # Emulation.* CDP calls, which reCAPTCHA Enterprise flags as automation. The
+        # container already sets window size, TZ and --lang via entrypoint.sh.
+        context = browser.new_context()
+        created_context = True
+        page = context.new_page()
+        session = BrowserSession(
+            context=context,
+            page=page,
+            is_cdp=True,
+            cdp_url=resolved_cdp,
+        )
+        try:
+            yield session
+        finally:
+            if not session.keep_open:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+                if created_context:
+                    try:
+                        context.close()
+                    except Exception:
+                        pass
+            try:
+                browser.close()
+            except Exception:
+                pass
+        return
+
+    context = _launch_browser_context(p, profile_dir, headless=headless)
+    try:
+        page = context.new_page()
+        yield BrowserSession(context=context, page=page, is_cdp=False, cdp_url=None)
+    finally:
+        context.close()
 
 
 def _extract_all_frames(page: Page) -> dict[str, Any]:
@@ -380,6 +508,7 @@ def inspect_ats_form(
     db: JobSwarmDB,
     policy: TargetingPolicy,
     headless: bool = True,
+    cdp_url: str | None = None,
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
     """Visit an ATS URL, detect blockers across all frames, and snapshot form fields."""
@@ -390,10 +519,17 @@ def inspect_ats_form(
     spec_path = out_dir / "form_spec.json"
 
     auto_opened = False
+    used_cdp_url: str | None = None
     with sync_playwright() as p:
-        context = _launch_browser_context(p, _profile_dir(repo_root, host), headless=headless)
-        try:
-            page = context.new_page()
+        with open_browser_session(
+            p,
+            _profile_dir(repo_root, host),
+            headless=headless,
+            cdp_url=cdp_url,
+            repo_root=repo_root,
+        ) as session:
+            page = session.page
+            used_cdp_url = session.cdp_url
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
             page.wait_for_timeout(2000)
 
@@ -407,8 +543,6 @@ def inspect_ats_form(
                     extracted = _extract_all_frames(page)
 
             page.screenshot(path=str(screenshot_path), full_page=True)
-        finally:
-            context.close()
 
     fields = extracted["fields"]
     error: str | None = None
@@ -424,6 +558,7 @@ def inspect_ats_form(
         "url": extracted["url"],
         "page_title": extracted["title"],
         "auto_opened_apply_tab": auto_opened,
+        "cdp_url": used_cdp_url,
         "blocker": blocker,
         "fields": fields,
         "submit_buttons": extracted["submit_buttons"],
@@ -447,6 +582,7 @@ def stage_ats_application(
     submit_selector: str | None = None,
     submit_frame_url: str | None = None,
     headless: bool = True,
+    cdp_url: str | None = None,
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
     """Fill ATS form fields, upload tailored PDF, and capture receipt screenshot.
@@ -471,11 +607,18 @@ def stage_ats_application(
 
     applied_actions: list[dict[str, Any]] = []
     errors: list[str] = []
+    used_cdp_url: str | None = None
 
     with sync_playwright() as p:
-        context = _launch_browser_context(p, _profile_dir(repo_root, host), headless=headless)
-        try:
-            page = context.new_page()
+        with open_browser_session(
+            p,
+            _profile_dir(repo_root, host),
+            headless=headless,
+            cdp_url=cdp_url,
+            repo_root=repo_root,
+        ) as session:
+            page = session.page
+            used_cdp_url = session.cdp_url
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
             page.wait_for_timeout(2000)
 
@@ -485,6 +628,7 @@ def stage_ats_application(
                 return {
                     "ok": False,
                     "submitted": False,
+                    "cdp_url": used_cdp_url,
                     "blocker": blocker,
                     "screenshot_path": str(staged_png.resolve()),
                     "errors": [blocker],
@@ -511,7 +655,7 @@ def stage_ats_application(
                             loc.uncheck(timeout=8000)
                     elif action == "file":
                         target_file = Path(str(value)) if value else resume_pdf_path
-                        loc.set_input_files(str(target_file.resolve()), timeout=8000)
+                        set_input_file_for_session(loc, target_file, is_cdp=session.is_cdp, timeout=8000)
                     elif action == "click":
                         loc.click(timeout=8000)
                         page.wait_for_timeout(1500)
@@ -546,13 +690,12 @@ def stage_ats_application(
                 page.screenshot(path=str(confirm_png), full_page=True)
                 submitted = True
             final_url = page.url
-        finally:
-            context.close()
 
     receipt = {
         "timestamp": utc_now(),
         "url": url,
         "final_url": final_url,
+        "cdp_url": used_cdp_url,
         "resume_pdf_path": str(resume_pdf_path.resolve()),
         "mode": "auto" if submit else "stage",
         "submitted": submitted,
