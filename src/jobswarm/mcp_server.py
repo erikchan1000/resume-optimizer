@@ -94,7 +94,7 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
         "name": "jobswarm_status",
         "description": (
             "Get JobSwarm dual-graph dashboard counts, open side questions, "
-            "candidate onboarding completion, and daily submit budget."
+            "and candidate onboarding completion."
         ),
         "inputSchema": _obj_schema({}),
     },
@@ -264,7 +264,6 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
                 "nice_to_have_keywords": {"type": "array", "items": {"type": "string"}},
                 "min_triage_score": {"type": "number", "minimum": 0.0, "maximum": 10.0},
                 "reapply_cooldown_days": {"type": "integer", "minimum": 0},
-                "max_applications_per_day": {"type": "integer", "minimum": 1},
                 "min_host_delay_seconds": {"type": "number", "minimum": 0.0},
                 "submit_default_mode": {"type": "string", "enum": ["dry-run", "stage", "auto"]},
                 "source": {"type": "string", "default": "manual"},
@@ -395,7 +394,7 @@ RESOURCES_CATALOG: list[dict[str, Any]] = [
     {
         "uri": "jobswarm://status",
         "name": "Pipeline Status",
-        "description": "Dual-graph pipeline counts, onboarding completion, and daily submit budget.",
+        "description": "Dual-graph pipeline counts and onboarding completion.",
         "mimeType": "application/json",
     },
 ]
@@ -511,7 +510,6 @@ def _build_validators() -> dict[str, Any]:
         nice_to_have_keywords: list[str] | None = None
         min_triage_score: float | None = Field(default=None, ge=0.0, le=10.0)
         reapply_cooldown_days: int | None = Field(default=None, ge=0)
-        max_applications_per_day: int | None = Field(default=None, ge=1)
         min_host_delay_seconds: float | None = Field(default=None, ge=0.0)
         submit_default_mode: Literal["dry-run", "stage", "auto"] | None = None
         source: str = Field(default="manual", min_length=1)
@@ -621,7 +619,7 @@ class JobSwarmMCPServer:
         unset_answers = find_unset_answer_fields(answers)
         with self._open_db(root) as db:
             policy = load_effective_targeting(db, root)
-            summary = db.status_summary(policy.thresholds.max_applications_per_day)
+            summary = db.status_summary()
             prompts = db.list_context_prompts()
             achievements = db.list_achievements()
             boards = db.list_boards(enabled_only=True)
@@ -940,11 +938,6 @@ class JobSwarmMCPServer:
                     if args.reapply_cooldown_days is not None
                     else fallback.thresholds.reapply_cooldown_days
                 ),
-                max_applications_per_day=(
-                    args.max_applications_per_day
-                    if args.max_applications_per_day is not None
-                    else fallback.thresholds.max_applications_per_day
-                ),
                 min_host_delay_seconds=(
                     args.min_host_delay_seconds
                     if args.min_host_delay_seconds is not None
@@ -1032,7 +1025,7 @@ class JobSwarmMCPServer:
 
         with self._open_db(root) as db:
             policy = load_effective_targeting(db, root)
-            summary = db.status_summary(policy.thresholds.max_applications_per_day)
+            summary = db.status_summary()
             prompts = db.list_context_prompts()
             open_questions = db.list_side_questions(status="open")
             boards = db.list_boards(enabled_only=True)
@@ -1113,10 +1106,6 @@ class JobSwarmMCPServer:
                     f"application_answers.yaml has null fields ({', '.join(unset_answers)}); "
                     "forms requiring them will pause cleanly via ask-question."
                 )
-            if args.submit and summary["daily_submit_budget_remaining"] <= 0:
-                blockers.append(
-                    f"Daily submit budget exhausted (0/{policy.thresholds.max_applications_per_day} remaining today)."
-                )
 
         if args.stage == "triage":
             if not boards and not discovered_ids:
@@ -1161,7 +1150,6 @@ class JobSwarmMCPServer:
                 "max_agents": max(2, len(verified_ids) + 4),
                 "max_seconds": 900,
                 "min_host_delay_seconds": policy.thresholds.min_host_delay_seconds,
-                "daily_submit_budget_remaining": summary["daily_submit_budget_remaining"],
             }
         else:  # "full"
             if not boards and not discovered_ids and not triaged_ids and not verified_ids:
@@ -1185,7 +1173,6 @@ class JobSwarmMCPServer:
                 "batch_size": args.batch_size,
                 "enabled_boards": len(boards),
                 "min_host_delay_seconds": policy.thresholds.min_host_delay_seconds,
-                "daily_submit_budget_remaining": summary["daily_submit_budget_remaining"],
                 "stage_counts": {
                     "discovered": len(discovered_ids),
                     "triaged": len(triaged_ids),

@@ -24,7 +24,7 @@ def pg_db(tmp_path: Path) -> Iterator[JobSwarmDB]:
     with JobSwarmDB(dsn=DEFAULT_TEST_DATABASE_URL, repo_root=tmp_path) as db:
         with db.conn.transaction():
             db.conn.execute(
-                "TRUNCATE TABLE daily_budget_reservations, host_hits, lessons, "
+                "TRUNCATE TABLE host_hits, lessons, "
                 "side_questions, artifacts, application_events, applications, "
                 "dedupe_aliases, jobs, companies, job_boards, targeting_filters "
                 "RESTART IDENTITY CASCADE"

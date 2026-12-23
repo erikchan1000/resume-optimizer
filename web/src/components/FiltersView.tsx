@@ -200,10 +200,6 @@ export function FiltersView({ onMutated }: FiltersViewProps) {
       setSaveError("Reapply cooldown must be 0 or greater.");
       return;
     }
-    if (config.max_applications_per_day < 1) {
-      setSaveError("Daily apply cap must be at least 1.");
-      return;
-    }
 
     setSaving(true);
     setSaveError(null);
@@ -461,26 +457,6 @@ export function FiltersView({ onMutated }: FiltersViewProps) {
                       value={config.reapply_cooldown_days}
                       onChange={(e) =>
                         updateField("reapply_cooldown_days", Number(e.target.value))
-                      }
-                      className="js-input tabular-nums w-full"
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <label
-                      htmlFor="filter-daily-cap"
-                      className="text-[12px] font-medium leading-4 text-[var(--ink-secondary)]"
-                    >
-                      Daily apply cap
-                    </label>
-                    <input
-                      id="filter-daily-cap"
-                      type="number"
-                      min={1}
-                      step={1}
-                      value={config.max_applications_per_day}
-                      onChange={(e) =>
-                        updateField("max_applications_per_day", Number(e.target.value))
                       }
                       className="js-input tabular-nums w-full"
                     />

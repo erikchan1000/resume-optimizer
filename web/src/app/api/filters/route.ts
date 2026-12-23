@@ -17,7 +17,6 @@ const TargetingFilterSchema = z.object({
   nice_to_have_keywords: z.array(z.string().trim().min(1)).default([]),
   min_triage_score: z.number().min(0).max(10).default(7.0),
   reapply_cooldown_days: z.number().int().min(0).max(3650).default(90),
-  max_applications_per_day: z.number().int().min(1).max(500).default(15),
   min_host_delay_seconds: z.number().min(0).max(60).default(1.5),
   submit_default_mode: z.enum(["dry-run", "stage", "auto"]).default("stage"),
   source: z.enum(["manual", "yaml_seed", "resume_auto"]).default("manual"),
@@ -39,7 +38,6 @@ interface FilterDbRow {
   nice_to_have_keywords: string[];
   min_triage_score: string;
   reapply_cooldown_days: number;
-  max_applications_per_day: number;
   min_host_delay_seconds: number;
   submit_default_mode: "dry-run" | "stage" | "auto";
   source: "manual" | "yaml_seed" | "resume_auto";
@@ -63,7 +61,6 @@ function mapFilterRow(r: FilterDbRow): TargetingFilterConfig {
     nice_to_have_keywords: r.nice_to_have_keywords ?? [],
     min_triage_score: Number(r.min_triage_score),
     reapply_cooldown_days: r.reapply_cooldown_days,
-    max_applications_per_day: r.max_applications_per_day,
     min_host_delay_seconds: r.min_host_delay_seconds,
     submit_default_mode: r.submit_default_mode,
     source: r.source,
@@ -79,7 +76,7 @@ export async function GET() {
               preferred_locations, exclude_locations, allow_remote,
               company_blocklist, priority_companies, must_have_keywords,
               nice_to_have_keywords, min_triage_score::text,
-              reapply_cooldown_days, max_applications_per_day,
+              reapply_cooldown_days,
               min_host_delay_seconds,
               submit_default_mode, source, seed_role_text, updated_at
        FROM targeting_filters
@@ -129,7 +126,6 @@ export async function PUT(request: NextRequest) {
            preferred_locations, exclude_locations, allow_remote,
            company_blocklist, priority_companies, must_have_keywords,
            nice_to_have_keywords, min_triage_score, reapply_cooldown_days,
-           max_applications_per_day,
            min_host_delay_seconds, submit_default_mode, source, seed_role_text,
            updated_at
          )
@@ -138,8 +134,7 @@ export async function PUT(request: NextRequest) {
            $5::jsonb, $6::jsonb, $7,
            $8::jsonb, $9::jsonb, $10::jsonb,
            $11::jsonb, $12, $13,
-           $14,
-           $15, $16, $17, $18,
+           $14, $15, $16, $17,
            now()
          )
          ON CONFLICT (name) DO UPDATE SET
@@ -155,7 +150,6 @@ export async function PUT(request: NextRequest) {
            nice_to_have_keywords = EXCLUDED.nice_to_have_keywords,
            min_triage_score = EXCLUDED.min_triage_score,
            reapply_cooldown_days = EXCLUDED.reapply_cooldown_days,
-           max_applications_per_day = EXCLUDED.max_applications_per_day,
            min_host_delay_seconds = EXCLUDED.min_host_delay_seconds,
            submit_default_mode = EXCLUDED.submit_default_mode,
            source = EXCLUDED.source,
@@ -165,7 +159,7 @@ export async function PUT(request: NextRequest) {
                    preferred_locations, exclude_locations, allow_remote,
                    company_blocklist, priority_companies, must_have_keywords,
                    nice_to_have_keywords, min_triage_score::text,
-                   reapply_cooldown_days, max_applications_per_day,
+                   reapply_cooldown_days,
                    min_host_delay_seconds,
                    submit_default_mode, source, seed_role_text, updated_at`,
         [
@@ -182,7 +176,6 @@ export async function PUT(request: NextRequest) {
           JSON.stringify(f.nice_to_have_keywords),
           f.min_triage_score,
           f.reapply_cooldown_days,
-          f.max_applications_per_day,
           f.min_host_delay_seconds,
           f.submit_default_mode,
           f.source,

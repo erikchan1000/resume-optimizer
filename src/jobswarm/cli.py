@@ -46,7 +46,7 @@ def cmd_init(_: argparse.Namespace) -> None:
         targeting_seeded = db.seed_targeting_from_yaml(policy)
         context_seeded = db.seed_candidate_context_from_yaml(root / "profile" / "candidate_context.yaml")
         effective = load_effective_targeting(db, root)
-        summary = db.status_summary(effective.thresholds.max_applications_per_day)
+        summary = db.status_summary()
     _emit(
         {
             "ok": True,
@@ -316,28 +316,9 @@ def cmd_browser_stage(args: argparse.Namespace) -> None:
 
     with JobSwarmDB(repo_root=root) as db:
         policy = load_effective_targeting(db, root)
-        reserved = False
-        if args.submit:
-            budget = db.check_and_reserve_daily_budget(args.job_id, policy.thresholds.max_applications_per_day)
-            if not budget["allowed"]:
-                _emit(
-                    {
-                        "ok": False,
-                        "error": (
-                            f"Daily application cap reached or already submitted "
-                            f"({budget['used_today']}/{budget['max_per_day']})"
-                        ),
-                        "budget": budget,
-                    },
-                    exit_code=5,
-                )
-            reserved = True
-
         bundle = db.get_job_bundle(args.job_id)
         pdf_art = db.latest_artifact(args.job_id, "resume_pdf")
         if pdf_art is None:
-            if reserved:
-                db.release_daily_budget_reservation(args.job_id)
             _emit({"ok": False, "error": "No verified resume_pdf artifact registered for this job"}, exit_code=1)
         assert pdf_art is not None
 
@@ -357,8 +338,6 @@ def cmd_browser_stage(args: argparse.Namespace) -> None:
                 repo_root=root,
             )
         except Exception:
-            if reserved:
-                db.release_daily_budget_reservation(args.job_id)
             raise
 
         if receipt.get("receipt_path"):
@@ -371,8 +350,6 @@ def cmd_browser_stage(args: argparse.Namespace) -> None:
             )
 
         if receipt.get("blocker"):
-            if reserved:
-                db.release_daily_budget_reservation(args.job_id)
             db.add_side_question(
                 args.job_id,
                 category="blocker",
@@ -383,8 +360,6 @@ def cmd_browser_stage(args: argparse.Namespace) -> None:
         elif receipt["submitted"]:
             db.transition_status(args.job_id, "applied", actor="apply-agent", payload={"mode": "auto"})
         else:
-            if reserved:
-                db.release_daily_budget_reservation(args.job_id)
             if receipt["ok"]:
                 db.transition_status(args.job_id, "staged", actor="apply-agent", payload={"mode": "stage"})
 
@@ -443,24 +418,6 @@ def cmd_flow_replay(args: argparse.Namespace) -> None:
             _emit({"ok": False, "flow_found": True, "outcome": "error", "error": "No verified resume_pdf artifact"}, exit_code=1)
         assert pdf_art is not None
 
-        reserved = False
-        if args.submit:
-            budget = db.check_and_reserve_daily_budget(args.job_id, policy.thresholds.max_applications_per_day)
-            if not budget["allowed"]:
-                _emit(
-                    {
-                        "ok": False,
-                        "flow_found": True,
-                        "outcome": "error",
-                        "error": (
-                            f"Daily application cap reached or already submitted "
-                            f"({budget['used_today']}/{budget['max_per_day']})"
-                        ),
-                    },
-                    exit_code=5,
-                )
-            reserved = True
-
         target_url = bundle["apply_url"] or bundle["url"]
         try:
             res = replay_flow(
@@ -479,8 +436,6 @@ def cmd_flow_replay(args: argparse.Namespace) -> None:
                 repo_root=root,
             )
         except Exception:
-            if reserved:
-                db.release_daily_budget_reservation(args.job_id)
             raise
 
         if res.receipt_path and Path(res.receipt_path).is_file():
@@ -490,8 +445,6 @@ def cmd_flow_replay(args: argparse.Namespace) -> None:
             db.register_artifact(args.job_id, kind=art_kind, path=Path(res.screenshot_path))
 
         if res.blocker:
-            if reserved:
-                db.release_daily_budget_reservation(args.job_id)
             db.add_side_question(
                 args.job_id,
                 category="blocker",
@@ -507,8 +460,6 @@ def cmd_flow_replay(args: argparse.Namespace) -> None:
                 payload={"mode": "auto", "flow_path": str(flow_path)},
             )
         else:
-            if reserved:
-                db.release_daily_budget_reservation(args.job_id)
             if res.ok and res.outcome == "staged":
                 db.transition_status(
                     args.job_id,
@@ -590,7 +541,7 @@ def cmd_status(_: argparse.Namespace) -> None:
     root = get_repo_root()
     with JobSwarmDB(repo_root=root) as db:
         policy = load_effective_targeting(db, root)
-        summary = db.status_summary(policy.thresholds.max_applications_per_day)
+        summary = db.status_summary()
     _emit({"ok": True, **summary})
 
 
@@ -672,7 +623,6 @@ def cmd_filter_set(args: argparse.Namespace) -> None:
             nice_to_have_keywords=list(payload.get("nice_to_have_keywords", [])),
             min_triage_score=float(payload.get("min_triage_score", fallback.thresholds.min_triage_score)),
             reapply_cooldown_days=int(payload.get("reapply_cooldown_days", fallback.thresholds.reapply_cooldown_days)),
-            max_applications_per_day=int(payload.get("max_applications_per_day", fallback.thresholds.max_applications_per_day)),
             min_host_delay_seconds=float(payload.get("min_host_delay_seconds", fallback.thresholds.min_host_delay_seconds)),
             submit_default_mode=str(payload.get("submit_default_mode", fallback.submit_policy.default_mode)),
             source=str(payload.get("source", "manual")),

@@ -150,7 +150,6 @@ companies:
 thresholds:
   min_triage_score: 7.0          # 0-10 score required to advance to resume tailoring
   reapply_cooldown_days: 90      # Skip same company+title within cooldown window
-  max_applications_per_day: 50   # Global daily submission brake
   min_host_delay_seconds: 1.5    # Minimum spacing between requests to the same host
 
 submit_policy:

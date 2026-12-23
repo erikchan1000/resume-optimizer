@@ -11,7 +11,7 @@ description: >-
 
 ## Architecture Summary (ARTEX-Inspired)
 - **Brain:** Antigravity (`agy`) via `run_workflow` (default for batch pipelines) or `/swarm` (when live peer-to-peer collaboration is requested).
-- **Hands:** `python3 -m jobswarm ...` deterministic CLI backed by concurrency-hardened dual-graph SQLite (`data/jobswarm.db`, WAL mode, `busy_timeout=15000`, `BEGIN IMMEDIATE` atomic transactions for `record_host_hit`, `check_and_reserve_daily_budget`, and `save_triage_batch`).
+- **Hands:** `python3 -m jobswarm ...` deterministic CLI backed by concurrency-hardened dual-graph SQLite (`data/jobswarm.db`, WAL mode, `busy_timeout=15000`, `BEGIN IMMEDIATE` atomic transactions for `record_host_hit` and `save_triage_batch`).
 - **Parallelism & Token-Efficiency Split:**
   - **Stage 1 — Batched Parallel Triage (`workflows/discover_and_triage.py`):** Pre-loads `experience_bank.yaml`, `targeting.yaml`, and boilerplate-stripped compact JDs (`<= 5,500` chars) once; chunks `discovered` jobs into batches of `batch_size=6` across parallel `flash` workers with **zero** worker tool calls; persists verdicts atomically via `triage-batch`.
   - **Stage 2 — Lean Parallel Tailoring (`workflows/tailor_batch.py`):** Fans out 1 `flash` tailor worker per `triaged` job with pre-injected `experience_bank.yaml`, `TailoredResume` skeleton, and compact JD; relies on deterministic `tailor-verify` (`vertical_fill_pct`, `orphan_lines`, `semantic_diff`) without redundant PNG reads in the tailor worker; runs ONE lean Visual + Semantic-Diff QA pass (`MediaResolution: "medium"`) with mandatory re-QA if Turn-2 revision runs.

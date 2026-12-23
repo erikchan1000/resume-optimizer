@@ -145,7 +145,6 @@ def test_distill_erik_resume_only_blocks_current_employers_and_infers_profile() 
         "nice_to_have_keywords",
         "min_triage_score",
         "reapply_cooldown_days",
-        "max_applications_per_day",
         "min_host_delay_seconds",
         "submit_default_mode",
         "source",

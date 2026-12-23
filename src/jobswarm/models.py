@@ -136,7 +136,6 @@ class CompanyRules(StrictModel):
 class ThresholdRules(StrictModel):
     min_triage_score: float = Field(ge=0.0, le=10.0)
     reapply_cooldown_days: int = Field(ge=0)
-    max_applications_per_day: int = Field(ge=1)
     min_host_delay_seconds: float = Field(ge=0.0)
 
 

@@ -70,7 +70,6 @@ class DistilledFilters(StrictModel):
             "nice_to_have_keywords": list(self.nice_to_have_keywords),
             "min_triage_score": self.min_triage_score,
             "reapply_cooldown_days": thresholds.reapply_cooldown_days if thresholds else 90,
-            "max_applications_per_day": thresholds.max_applications_per_day if thresholds else 15,
             "min_host_delay_seconds": thresholds.min_host_delay_seconds if thresholds else 1.5,
             "submit_default_mode": submit_mode,
             "source": source,

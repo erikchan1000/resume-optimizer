@@ -183,19 +183,6 @@ CREATE TABLE IF NOT EXISTS host_hits (
 CREATE INDEX IF NOT EXISTS idx_host_hits_host_epoch
     ON host_hits (host, hit_epoch DESC);
 
-CREATE TABLE IF NOT EXISTS daily_budget_reservations (
-    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    job_id bigint NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-    reserved_date date NOT NULL,
-    status text NOT NULL CHECK (status IN ('reserved', 'committed', 'released')),
-    created_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (job_id, reserved_date)
-);
-
-CREATE INDEX IF NOT EXISTS idx_daily_budget_reserved
-    ON daily_budget_reservations (reserved_date, status)
-    WHERE status = 'reserved';
-
 -- ============================================================================
 -- DYNAMIC CONFIGURATION: job_boards & targeting_filters (CLI + Web UI shared)
 -- ============================================================================
@@ -235,7 +222,6 @@ CREATE TABLE IF NOT EXISTS targeting_filters (
     nice_to_have_keywords jsonb NOT NULL DEFAULT '[]'::jsonb,
     min_triage_score numeric(4,1) NOT NULL DEFAULT 7.0,
     reapply_cooldown_days integer NOT NULL DEFAULT 90,
-    max_applications_per_day integer NOT NULL DEFAULT 15,
     min_host_delay_seconds double precision NOT NULL DEFAULT 1.5,
     submit_default_mode text NOT NULL DEFAULT 'stage',
     source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'yaml_seed', 'resume_auto')),

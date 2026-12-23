@@ -64,7 +64,7 @@ To make JobSwarm tools available in **every** `agy` session (regardless of curre
 
 | Tool | Purpose |
 | :--- | :--- |
-| `jobswarm_status` | Pipeline counts by status, open side questions, onboarding completion, and daily submit budget. |
+| `jobswarm_status` | Pipeline counts by status, open side questions, and onboarding completion. |
 | `jobswarm_list_boards` | List configured ATS boards in PostgreSQL (`enabled_only`). |
 | `jobswarm_add_board` | Register/update any ATS or careers URL (`board_url`, optional `company`, `provider`, `slug`). |
 | `jobswarm_discover` | Run ATS discovery across all enabled boards or a single `company`; returns stats + `in_scope_job_ids`. |

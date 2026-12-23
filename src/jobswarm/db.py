@@ -5,7 +5,7 @@ Target Graph:
 
 Application Graph:
   applications, application_events, artifacts, side_questions, lessons,
-  host_hits, daily_budget_reservations —
+  host_hits —
   anchored to jobs, tracking every transition, SHA-256 receipt, human handoff,
   evidence-gated lessons, and concurrency-safe host/budget guards.
 
@@ -753,10 +753,10 @@ class JobSwarmDB:
                     name, is_active, include_titles, exclude_titles,
                     preferred_locations, exclude_locations, allow_remote,
                     company_blocklist, priority_companies,
-                    min_triage_score, reapply_cooldown_days, max_applications_per_day,
+                    min_triage_score, reapply_cooldown_days,
                     min_host_delay_seconds,
                     submit_default_mode, source
-                ) VALUES (%s, true, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'yaml_seed')
+                ) VALUES (%s, true, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'yaml_seed')
                 ON CONFLICT (name) DO NOTHING
                 """,
                 (
@@ -770,7 +770,6 @@ class JobSwarmDB:
                     Jsonb(policy.companies.priority),
                     policy.thresholds.min_triage_score,
                     policy.thresholds.reapply_cooldown_days,
-                    policy.thresholds.max_applications_per_day,
                     policy.thresholds.min_host_delay_seconds,
                     policy.submit_policy.default_mode,
                 ),
@@ -784,7 +783,7 @@ class JobSwarmDB:
                    preferred_locations, exclude_locations, allow_remote,
                    company_blocklist, priority_companies,
                    must_have_keywords, nice_to_have_keywords,
-                   min_triage_score, reapply_cooldown_days, max_applications_per_day,
+                   min_triage_score, reapply_cooldown_days,
                    min_host_delay_seconds,
                    submit_default_mode, source, seed_role_text, updated_at
             FROM targeting_filters
@@ -822,7 +821,6 @@ class JobSwarmDB:
             thresholds=ThresholdRules(
                 min_triage_score=float(row["min_triage_score"]),
                 reapply_cooldown_days=int(row["reapply_cooldown_days"]),
-                max_applications_per_day=int(row["max_applications_per_day"]),
                 min_host_delay_seconds=float(row["min_host_delay_seconds"]),
             ),
             submit_policy=SubmitPolicy(default_mode=row["submit_default_mode"]),
@@ -844,7 +842,6 @@ class JobSwarmDB:
         nice_to_have_keywords: list[str] | None = None,
         min_triage_score: float = 7.0,
         reapply_cooldown_days: int = 90,
-        max_applications_per_day: int = 15,
         min_host_delay_seconds: float = 1.5,
         submit_default_mode: str = "stage",
         source: str = "manual",
@@ -863,11 +860,11 @@ class JobSwarmDB:
                     preferred_locations, exclude_locations, allow_remote,
                     company_blocklist, priority_companies,
                     must_have_keywords, nice_to_have_keywords,
-                    min_triage_score, reapply_cooldown_days, max_applications_per_day,
+                    min_triage_score, reapply_cooldown_days,
                     min_host_delay_seconds,
                     submit_default_mode, source, seed_role_text, updated_at
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()
                 )
                 ON CONFLICT (name) DO UPDATE SET
                     is_active = EXCLUDED.is_active,
@@ -882,7 +879,6 @@ class JobSwarmDB:
                     nice_to_have_keywords = EXCLUDED.nice_to_have_keywords,
                     min_triage_score = EXCLUDED.min_triage_score,
                     reapply_cooldown_days = EXCLUDED.reapply_cooldown_days,
-                    max_applications_per_day = EXCLUDED.max_applications_per_day,
                     min_host_delay_seconds = EXCLUDED.min_host_delay_seconds,
                     submit_default_mode = EXCLUDED.submit_default_mode,
                     source = EXCLUDED.source,
@@ -892,7 +888,7 @@ class JobSwarmDB:
                           preferred_locations, exclude_locations, allow_remote,
                           company_blocklist, priority_companies,
                           must_have_keywords, nice_to_have_keywords,
-                          min_triage_score, reapply_cooldown_days, max_applications_per_day,
+                          min_triage_score, reapply_cooldown_days,
                           min_host_delay_seconds,
                           submit_default_mode, source, seed_role_text, updated_at
                 """,
@@ -910,7 +906,6 @@ class JobSwarmDB:
                     Jsonb(nice_to_have_keywords or []),
                     min_triage_score,
                     reapply_cooldown_days,
-                    max_applications_per_day,
                     min_host_delay_seconds,
                     submit_default_mode,
                     source,
@@ -1655,12 +1650,6 @@ class JobSwarmDB:
                 "WHERE id = %s",
                 (new_status, submitted_at, app_id),
             )
-            if new_status == "applied":
-                self.conn.execute(
-                    "UPDATE daily_budget_reservations SET status = 'committed' "
-                    "WHERE job_id = %s AND reserved_date = CURRENT_DATE",
-                    (job_id,),
-                )
             self._log_event(
                 app_id,
                 f"status:{row['status']}->{new_status}",
@@ -1942,7 +1931,7 @@ class JobSwarmDB:
         return wrap_untrusted("lessons", "\n".join(lines), max_chars=1800)
 
     # ------------------------------------------------------------------
-    # Egress Host Hits & Daily Budgets (Concurrency-Safe)
+    # Egress Host Hits & Status Summary
     # ------------------------------------------------------------------
 
     def host_hit_stats(self, host: str, *, since_epoch: float) -> tuple[int, float | None]:
@@ -1961,111 +1950,7 @@ class JobSwarmDB:
                 (host, epoch),
             )
 
-    def check_and_reserve_daily_budget(self, job_id: int, max_per_day: int) -> dict[str, Any]:
-        """Atomically verify daily submit cap and reserve a slot for `job_id`."""
-        if max_per_day < 1:
-            raise ValueError(f"max_per_day must be >= 1, got {max_per_day}")
-
-        today = datetime.now(timezone.utc).date()
-        day_start = datetime(today.year, today.month, today.day, tzinfo=timezone.utc)
-
-        with self.conn.transaction():
-            app = self.conn.execute(
-                "SELECT id, submitted_at FROM applications WHERE job_id = %s FOR UPDATE",
-                (job_id,),
-            ).fetchone()
-            if app is None:
-                raise KeyError(f"Application for job_id={job_id} not found")
-
-            used_row = self.conn.execute(
-                """
-                SELECT COUNT(*) AS cnt FROM (
-                    SELECT job_id FROM applications
-                    WHERE submitted_at IS NOT NULL AND submitted_at >= %s
-                    UNION
-                    SELECT job_id FROM daily_budget_reservations
-                    WHERE reserved_date = %s AND status = 'reserved'
-                ) sub
-                """,
-                (day_start, today),
-            ).fetchone()
-            assert used_row is not None
-            used_today = int(used_row["cnt"])
-
-            if app["submitted_at"] is not None and app["submitted_at"] >= day_start:
-                return {
-                    "allowed": False,
-                    "reserved": False,
-                    "already_submitted": True,
-                    "used_today": used_today,
-                    "max_per_day": max_per_day,
-                    "remaining": max(0, max_per_day - used_today),
-                }
-
-            existing_res = self.conn.execute(
-                "SELECT status FROM daily_budget_reservations WHERE job_id = %s AND reserved_date = %s",
-                (job_id, today),
-            ).fetchone()
-            if existing_res is not None and existing_res["status"] == "reserved":
-                return {
-                    "allowed": True,
-                    "reserved": True,
-                    "already_submitted": False,
-                    "used_today": used_today,
-                    "max_per_day": max_per_day,
-                    "remaining": max(0, max_per_day - used_today),
-                }
-
-            if used_today >= max_per_day:
-                return {
-                    "allowed": False,
-                    "reserved": False,
-                    "already_submitted": False,
-                    "used_today": used_today,
-                    "max_per_day": max_per_day,
-                    "remaining": 0,
-                }
-
-            self.conn.execute(
-                """
-                INSERT INTO daily_budget_reservations (job_id, reserved_date, status)
-                VALUES (%s, %s, 'reserved')
-                ON CONFLICT (job_id, reserved_date)
-                DO UPDATE SET status = 'reserved', created_at = now()
-                """,
-                (job_id, today),
-            )
-            new_used = used_today + 1
-            return {
-                "allowed": True,
-                "reserved": True,
-                "already_submitted": False,
-                "used_today": new_used,
-                "max_per_day": max_per_day,
-                "remaining": max(0, max_per_day - new_used),
-            }
-
-    def release_daily_budget_reservation(self, job_id: int) -> None:
-        """Release an uncommitted daily submit reservation if staging/submission aborts."""
-        today = datetime.now(timezone.utc).date()
-        with self.conn.transaction():
-            self.conn.execute(
-                "UPDATE daily_budget_reservations SET status = 'released' "
-                "WHERE job_id = %s AND reserved_date = %s AND status = 'reserved'",
-                (job_id, today),
-            )
-
-    def applications_submitted_today(self) -> int:
-        today = datetime.now(timezone.utc).date()
-        day_start = datetime(today.year, today.month, today.day, tzinfo=timezone.utc)
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS cnt FROM applications WHERE submitted_at IS NOT NULL AND submitted_at >= %s",
-            (day_start,),
-        ).fetchone()
-        assert row is not None
-        return int(row["cnt"])
-
-    def status_summary(self, max_per_day: int) -> dict[str, Any]:
+    def status_summary(self) -> dict[str, Any]:
         counts = {
             r["status"]: int(r["cnt"])
             for r in self.conn.execute(
@@ -2077,14 +1962,11 @@ class JobSwarmDB:
         ).fetchone()
         assert open_q_row is not None
         open_q = int(open_q_row["cnt"])
-        submitted_today = self.applications_submitted_today()
         return {
             "backend": "postgresql",
             "counts_by_status": counts,
             "total_jobs": sum(counts.values()),
             "open_side_questions": open_q,
-            "submitted_today": submitted_today,
-            "daily_submit_budget_remaining": max(0, max_per_day - submitted_today),
         }
 
     # ------------------------------------------------------------------
@@ -2119,9 +2001,6 @@ class JobSwarmDB:
             questions = sconn.execute("SELECT * FROM side_questions ORDER BY id ASC").fetchall()
             lessons = sconn.execute("SELECT * FROM lessons ORDER BY id ASC").fetchall()
             host_hits = sconn.execute("SELECT * FROM host_hits ORDER BY id ASC").fetchall()
-            reservations = sconn.execute(
-                "SELECT * FROM daily_budget_reservations ORDER BY id ASC"
-            ).fetchall()
         finally:
             sconn.close()
 
@@ -2134,7 +2013,6 @@ class JobSwarmDB:
             "side_questions": 0,
             "lessons": 0,
             "host_hits": 0,
-            "reservations": 0,
         }
 
         old_app_to_new_app: dict[int, int] = {}
@@ -2365,19 +2243,5 @@ class JobSwarmDB:
                     (str(hh["host"]), float(hh["hit_epoch"])),
                 )
                 stats["host_hits"] += 1
-
-            for res in reservations:
-                new_job_id = old_job_to_new_job.get(int(res["job_id"]))
-                if new_job_id is None:
-                    continue
-                self.conn.execute(
-                    """
-                    INSERT INTO daily_budget_reservations (job_id, reserved_date, status, created_at)
-                    VALUES (%s, %s, %s, %s)
-                    ON CONFLICT (job_id, reserved_date) DO NOTHING
-                    """,
-                    (new_job_id, str(res["reserved_date"]), str(res["status"]), str(res["created_at"])),
-                )
-                stats["reservations"] += 1
 
         return stats

@@ -143,14 +143,6 @@ export function Sidebar({ active, onSelect, overview }: SidebarProps) {
           <ExternalLink className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" strokeWidth={1.75} aria-hidden="true" />
         </a>
 
-        {overview ? (
-          <div className="mt-2 flex items-center justify-between px-1 text-[var(--ink-secondary)]">
-            <span>Daily submits</span>
-            <span className="tabular-nums font-medium text-[var(--ink-primary)]">
-              {overview.daily_submits_used} / {overview.daily_submits_cap}
-            </span>
-          </div>
-        ) : null}
       </div>
     </aside>
   );

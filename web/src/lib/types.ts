@@ -51,7 +51,6 @@ export interface OverviewStats {
   duplicate_aliases_count: number;
   duplicate_seen_total: number;
   daily_submits_used: number;
-  daily_submits_cap: number;
   profile_answered_count: number;
   profile_total_prompts: number;
   recent_activity: RecentActivityItem[];
@@ -197,7 +196,6 @@ export interface TargetingFilterConfig {
   nice_to_have_keywords: string[];
   min_triage_score: number;
   reapply_cooldown_days: number;
-  max_applications_per_day: number;
   min_host_delay_seconds: number;
   submit_default_mode: SubmitMode;
   source: "manual" | "yaml_seed" | "resume_auto";
