@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "jobswarm": {
+      "command": "/Users/erikchan/.pyenv/shims/python3",
+      "args": ["-m", "jobswarm.mcp_server"],
+      "env": {
+        "DATABASE_URL": "postgresql://jobswarm:jobswarm@127.0.0.1:5432/jobswarm"
+      }
+    }
+  }
+}

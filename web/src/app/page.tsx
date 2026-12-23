@@ -7,6 +7,7 @@ import { BoardsView } from "@/components/BoardsView";
 import { DedupeView } from "@/components/DedupeView";
 import { FiltersView } from "@/components/FiltersView";
 import { FlowsLessonsView } from "@/components/FlowsLessonsView";
+import { ProfileView } from "@/components/ProfileView";
 import { QuestionsView } from "@/components/QuestionsView";
 import { Sidebar, type NavSection } from "@/components/Sidebar";
 
@@ -63,6 +64,10 @@ export default function DashboardPage() {
 
         {section === "filters" ? (
           <FiltersView onMutated={() => void refreshOverview()} />
+        ) : null}
+
+        {section === "profile" ? (
+          <ProfileView onUpdated={refreshOverview} />
         ) : null}
 
         {section === "questions" ? (

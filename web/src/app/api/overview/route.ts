@@ -16,6 +16,7 @@ export async function GET() {
       aliasesRow,
       submitsTodayRow,
       capRow,
+      profileContextRow,
       activityRows,
     ] = await Promise.all([
       query<{ status: ApplicationStatus; cnt: string }>(
@@ -41,6 +42,11 @@ export async function GET() {
          WHERE is_active = true
          ORDER BY updated_at DESC
          LIMIT 1`,
+      ),
+      queryOne<{ answered: string; total: string }>(
+        `SELECT COUNT(*) FILTER (WHERE trim(answer) <> '')::text AS answered,
+                COUNT(*)::text AS total
+         FROM candidate_context_prompts`,
       ),
       query<{
         id: string;
@@ -100,6 +106,8 @@ export async function GET() {
       duplicate_seen_total: Number(aliasesRow?.seen_total ?? 0),
       daily_submits_used: Number(submitsTodayRow?.cnt ?? 0),
       daily_submits_cap: capRow?.max_applications_per_day ?? 15,
+      profile_answered_count: Number(profileContextRow?.answered ?? 0),
+      profile_total_prompts: Number(profileContextRow?.total ?? 0),
       recent_activity: recentActivity,
     };
 

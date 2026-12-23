@@ -2,10 +2,13 @@
 
 import {
   Briefcase,
+  ExternalLink,
   GitMerge,
   Globe,
   HelpCircle,
+  Monitor,
   SlidersHorizontal,
+  User,
   Workflow,
 } from "lucide-react";
 import type { OverviewStats } from "@/lib/types";
@@ -15,13 +18,21 @@ export type NavSection =
   | "dedupe"
   | "boards"
   | "filters"
+  | "profile"
   | "questions"
   | "flows";
+
+export type NavView = NavSection;
+
+type SidebarOverview = OverviewStats & {
+  profile_answered_count?: number;
+  profile_total_prompts?: number;
+};
 
 interface SidebarProps {
   active: NavSection;
   onSelect: (section: NavSection) => void;
-  overview: OverviewStats | null;
+  overview: SidebarOverview | null;
 }
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -33,12 +44,21 @@ const NAV_ITEMS: ReadonlyArray<{
   { id: "dedupe", label: "Dedupe", icon: GitMerge },
   { id: "boards", label: "Job boards", icon: Globe },
   { id: "filters", label: "Filters", icon: SlidersHorizontal },
+  { id: "profile", label: "Profile", icon: User },
   { id: "questions", label: "Questions", icon: HelpCircle },
   { id: "flows", label: "Flows & lessons", icon: Workflow },
 ];
 
 export function Sidebar({ active, onSelect, overview }: SidebarProps) {
   const openQuestions = overview ? overview.open_questions_count : 0;
+  const profileAnswered =
+    overview && typeof overview.profile_answered_count === "number"
+      ? overview.profile_answered_count
+      : 0;
+  const profileTotal =
+    overview && typeof overview.profile_total_prompts === "number"
+      ? overview.profile_total_prompts
+      : 0;
 
   return (
     <aside className="flex h-full w-[220px] shrink-0 flex-col border-r border-[var(--border-line)] bg-[var(--surface-rail)]">
@@ -66,6 +86,10 @@ export function Sidebar({ active, onSelect, overview }: SidebarProps) {
           const Icon = item.icon;
           const isActive = active === item.id;
           const showQuestionCount = item.id === "questions" && openQuestions > 0;
+          const showProfileProgress =
+            item.id === "profile" &&
+            profileTotal > 0 &&
+            profileAnswered < profileTotal;
 
           return (
             <button
@@ -94,22 +118,40 @@ export function Sidebar({ active, onSelect, overview }: SidebarProps) {
                 <span className="tabular-nums text-[12px] font-semibold leading-4 text-[var(--status-amber)]">
                   {openQuestions}
                 </span>
+              ) : showProfileProgress ? (
+                <span className="tabular-nums text-[12px] font-medium leading-4 text-[var(--ink-secondary)]">
+                  {profileAnswered}/{profileTotal}
+                </span>
               ) : null}
             </button>
           );
         })}
       </nav>
 
-      {overview ? (
-        <div className="border-t border-[var(--border-line)] px-4 py-3 text-[12px] leading-4">
-          <div className="flex items-center justify-between text-[var(--ink-secondary)]">
+      <div className="border-t border-[var(--border-line)] px-3 py-2.5 text-[12px] leading-4">
+        <a
+          href="http://localhost:6080/vnc.html?autoconnect=true&resize=scale"
+          target="_blank"
+          rel="noreferrer"
+          className="flex h-7 items-center justify-between rounded-[var(--radius-sm)] px-1 text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+          title="Open the isolated Docker headful browser (noVNC)"
+        >
+          <span className="flex items-center gap-2">
+            <Monitor className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" strokeWidth={1.75} aria-hidden="true" />
+            <span>Live browser</span>
+          </span>
+          <ExternalLink className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" strokeWidth={1.75} aria-hidden="true" />
+        </a>
+
+        {overview ? (
+          <div className="mt-2 flex items-center justify-between px-1 text-[var(--ink-secondary)]">
             <span>Daily submits</span>
             <span className="tabular-nums font-medium text-[var(--ink-primary)]">
               {overview.daily_submits_used} / {overview.daily_submits_cap}
             </span>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </aside>
   );
 }

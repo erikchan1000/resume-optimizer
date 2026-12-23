@@ -1,0 +1,497 @@
+# Canonical Candidate Context & Verified Achievements
+# Seeded into PostgreSQL (`candidate_context_prompts`, `candidate_achievements`).
+# User answers in PostgreSQL are preserved across re-seeds so web/CLI edits are never clobbered.
+
+discovery_prompts:
+  - prompt_key: standout_edge
+    category: Positioning
+    question: "What makes you stand out from other Senior Software Engineers?"
+    rubric_guidance: "Anchor on a sharp differentiator combining full-stack systems depth, AI-harness engineering velocity, and verifiable end-to-end ownership."
+    evidence_hints:
+      - "Shipped 4 multi-stack ecosystems (Chartflow, ehr-integration, ai-insurance, Luvli + Studio) with frontier harness workflows (~34 PRs/wk in ai-scribe's 5.14M LOC repo + 84 prod deploys)."
+      - "Pair deep systems primitives (KMS FORCE RLS vaults, Go AOT CEL RuleGraph, Impeller GLSL shaders) with 30 Paper design files (>2,100 artboards) enforced in CI."
+      - "Backed rapid execution with rigorous verification: 974 EHR tests (0.94:1), 3,259 Luvli Dart tests + real PG18 RLS CI, and 3,672 Go tests."
+    answer: >-
+      I combine strong backend and distributed-systems engineering with end-to-end product and UI
+      craft, backed by disciplined automated verification. As Co-Founder & CTO at Chartflow (and
+      previously at Stackline), I've built everything from multi-tenant PostgreSQL backends,
+      Temporal workflows, and Go services to mobile apps and clean web interfaces. What lets me
+      move fast without breaking things is investing early in automated safety nets—strict database
+      isolation tests, CI evaluation gates, and clear system boundaries—so shipping stays reliable
+      even at a daily release cadence.
+    sort_order: 1
+
+  - prompt_key: flagship_system
+    category: Technical depth
+    question: "Describe the most complex system you architected end-to-end and the hardest tradeoffs you made."
+    rubric_guidance: "Explain the system boundaries, concrete failure modes, and why you chose one architecture over simpler or heavier alternatives."
+    evidence_hints:
+      - "Chartflow (ai-scribe): 5 microservices, 275 Postgres tables, 1,141 routes, Temporal orchestration replacing DB polling, and a 6,000-user Cloud Run WebSocket gateway."
+      - "ai-insurance RuleGraph overhaul: retired FalkorDB, Neo4j, and Qdrant to consolidate onto single PG18 + Go bitemporal GiST RuleGraph + AOT cel-go + flat-slab CSR index."
+      - "ehr-integration: clean-room WellSky direct ColdFusion HTTP API replacing brittle Playwright automation (-49.4k/+15.1k LOC) with Cloud KMS FORCE RLS vaulting."
+    answer: >-
+      At Chartflow, I architected a HIPAA-scoped clinical AI platform for home health spanning five
+      core services—a TypeScript/PostgreSQL API, a Python AI processing worker, an iOS/Flutter
+      clinician app, a Next.js web workspace, and a dedicated WebSocket gateway that keeps realtime
+      traffic off our primary database—coordinated by self-hosted Temporal workflows instead of
+      brittle polling queues. Two architectural calls made the biggest difference: replacing
+      fragile browser automation with a direct HTTP API and KMS-encrypted credential vault for our
+      primary EHR integration, and partnering with my teammate to consolidate our Go billing engine
+      onto a single PostgreSQL + compiled rules architecture instead of maintaining separate graph
+      and vector databases that could drift out of sync.
+    sort_order: 2
+
+  - prompt_key: failure_recovery
+    category: Technical depth
+    question: "Tell us about a significant production incident, regression, or architectural mistake and what you changed afterward."
+    rubric_guidance: "Own the mistake candidly, explain the root cause clearly, and name the mechanical guardrails you instituted afterward."
+    evidence_hints:
+      - "ai-scribe CI pause (Jun 9 – Jul 28) merged ~172k untested lines and caused a prod schema race; later caught backend/.env.bak leak in Sep 23 security audit and remediated 30 findings."
+      - "Luvli AI Rive rig regression led to a candid 189-line postmortem and deterministic Rive RML compilers + 25-bone skinner verification."
+      - "ai-scribe Dec 22 live Playwright UX audit surfaced 3 AppErrorBoundary crashes and a leaked Paper wireframe label, feeding directly into CI ratchet gates."
+    answer: >-
+      Early at Chartflow, I temporarily disabled CI to cut runner costs, which let untested code
+      merge and caused a production schema race; around the same time, a security audit caught an
+      accidentally committed backup env file and several configuration gaps. Both mistakes had the
+      same root cause: relying on manual discipline instead of automated enforcement. Afterward, I
+      stood up a low-cost self-hosted CI farm with GitHub Merge Queue so we never have a reason to
+      turn checks off, remediated every security audit finding, and enforced strict schema
+      validation and automated end-to-end error checks in CI.
+    sort_order: 3
+
+  - prompt_key: zero_to_one
+    category: Technical depth
+    question: "Share an example of taking an ambiguous problem from zero to production."
+    rubric_guidance: "Highlight how you scoped ambiguity, ran empirical spikes or prototypes, and delivered a live production system quickly."
+    evidence_hints:
+      - "Luvli (couples-app): scored 14 consumer markets, ran an empirical Flutter+Flame (19.5 MB, 60 fps) vs Embedded Godot 4.7 (203 MB) / Unity spike, and shipped 31 iOS TestFlight builds solo in 22 coding days."
+      - "luvli-social-studio: built Next.js 16 + Cloudflare Containers (FFmpeg/Sharp) + 7-day sleeping Workflows + MCP OAuth 2.1 + Meta Graph v22.0 publisher in 41.8 hours."
+      - "ai-scribe: 100% solo for first 5 months (Apr–Aug 2026), shipping Fastify, Python AI worker, Flutter+SwiftUI ActivityKit, Next.js admin, and Terraform GCP prod."
+    answer: >-
+      At Chartflow, I worked solo for the first five months to turn an ambiguous home-health
+      documentation problem into a live clinical pilot—building the backend API, AI transcription
+      and clinical pipeline, regulatory validation logic, mobile app (including native iOS Live
+      Activities), web dashboard, and cloud infrastructure from scratch. Outside work, I also took
+      a consumer mobile app from market research to an active iOS TestFlight product solo in under
+      a month, starting with a quick performance prototype comparing Flutter against Godot and
+      Unity before committing to the stack.
+    sort_order: 4
+
+  - prompt_key: scale_reliability
+    category: Technical depth
+    question: "Walk through a time you dramatically improved throughput, latency, or reliability."
+    rubric_guidance: "Contrast the before/after bottleneck with concrete architecture changes and measurable verification."
+    evidence_hints:
+      - "ehr-integration: replaced Playwright browser scraping with direct ColdFusion HTTP API (-49.4k/+15.1k), plus RFC 6238 TOTP 3s boundary waiter and Temporal account-gate semaphore."
+      - "Luvli graphics: wrote a pure-Dart RFC-2083 uncompressed PNG encoder bypassing GPU readback for ~8–10x faster real-time Rive avatar compositing."
+      - "Chartflow infra: built 32-vCPU GCP Spot VM CI farm + GitHub Merge Queue (cutting CI spend from $27/day) and a 6,000-user Cloud Run WS gateway with zero Cloud SQL connections."
+    answer: >-
+      I focus on removing structural bottlenecks rather than tuning around them. At Chartflow,
+      replacing brittle browser scraping with a direct vendor HTTP API—paired with Temporal
+      concurrency controls and TOTP timing guards—dramatically improved EHR sync reliability and
+      eliminated vendor lockouts, while moving async jobs onto Temporal and isolating realtime
+      presence into its own gateway took connection pressure off Postgres. Earlier at Stackline, I
+      redesigned Amazon marketplace crawlers using XState state machines to cut crawl errors and
+      built a parallel execution framework that increased content-generation throughput without
+      losing data consistency.
+    sort_order: 5
+
+  - prompt_key: ai_guardrails
+    category: Technical depth
+    question: "How do you build reliable AI/LLM systems, evals, and safety guardrails in production?"
+    rubric_guidance: "Focus on deterministic fail-closed checks, privacy/compliance firewalls, and automated CI evals rather than prompt-only heuristics."
+    evidence_hints:
+      - "Chartflow: 6 AI coordinators with cross-language byte-pinned fail-closed guardrails (shared/src/guardrails/engine.ts <-> agents/guardrails.py) + stateless decision-model PHI scrubber."
+      - "ai-insurance: 986-LOC multi-surface False Claims Act & Zero-PHI firewall guarding self-healing 835/PLB denial loops + mutation evals."
+      - "luvli-social-studio: spec-compliant MCP OAuth 2.1 Authorization Server (RFC 8414/9728, DCR, PKCE S256) + local agy lease-queue bridge."
+    answer: >-
+      Prompts alone are never a real safety boundary in high-stakes products—I rely on deterministic,
+      fail-closed checks around the model and strict separation between untrusted data and
+      instructions. At Chartflow, our clinical AI workflows sit behind shared fail-closed
+      guardrails, a dedicated PHI scrubbing pipeline, and automated CI evaluation suites; when
+      brittle keyword filters triggered false positives on normal clinical phrasing, we replaced
+      them with structural defenses. On our healthcare billing engine, an automated compliance and
+      zero-PHI firewall gates every model-suggested fix so the system cannot violate billing rules.
+    sort_order: 6
+
+  - prompt_key: tech_leadership
+    category: Leadership & collaboration
+    question: "How have you raised the engineering bar, mentored peers, or driven technical direction?"
+    rubric_guidance: "Show how you turned engineering standards into shared tooling, CI gates, and clear division of ownership across teammates."
+    evidence_hints:
+      - "Led a 3-engineer team across Chartflow's 3-repo HIPAA platform (Erik, Toby Tran, George Li), establishing 84 prod deploys (~0.9/day) and GitHub Merge Queue + Spot CI."
+      - "Built mechanical CI verification gates across codebases: real-PG18 RLS policy tests, depguard/forbidigo Go fences, CI WCAG 2.1 AA contrast & 1,030-LOC design-ratchet tests."
+      - "In ai-insurance, drove architecture, security PRs, and the Dec 21 Wave 1–5 RuleGraph overhaul while collaborating with Toby Tran on live prod operations (Rolls 107–156)."
+    answer: >-
+      At Chartflow, I scaled our engineering effort from solo development to a 3-engineer team
+      across our clinical, EHR integration, and billing services. Rather than adding process
+      overhead, I raise the bar by baking standards into shared infrastructure: merge queues on
+      fast self-hosted CI for daily production releases, automated database isolation and UI
+      quality checks, and lightweight architecture decision records reserved strictly for
+      cross-service contracts, security boundaries, or major dependency changes. I also pair clear
+      ownership with collaboration—for example, partnering with a teammate who led day-to-day
+      billing operations while I focused on core architecture, cloud security hardening, and
+      rule-engine consolidation.
+    sort_order: 7
+
+  - prompt_key: disagreement_resolution
+    category: Leadership & collaboration
+    question: "Describe a time you disagreed on a technical or product decision and how you resolved it."
+    rubric_guidance: "Emphasize evidence-driven resolution (benchmarks, prototypes, or unit economics) rather than rank or opinion."
+    evidence_hints:
+      - "Empirical framework decisions: tested React Native before pivoting ai-scribe to Flutter; benchmarked Flutter+Flame (19.5 MB, 60 fps) vs Godot 4.7 (203 MB) & Unity for Luvli."
+      - "Architecture simplification: retired FalkorDB, Neo4j, and Qdrant in ai-insurance to eliminate multi-DB drift in favor of single PG18 + flat-slab CSR + AOT CEL."
+      - "Design quality calibration: ran a blind anonymous Paper rescore against Linear, Claude, and Zoho rather than relying on subjective taste."
+    answer: >-
+      I resolve technical and product disagreements with small, falsifiable experiments or concrete
+      failure-mode analysis rather than opinion. When weighing whether our billing platform should
+      maintain separate graph and vector databases alongside PostgreSQL, we walked through how
+      rules in two stores would drift under billing updates and agreed to consolidate onto
+      PostgreSQL as the single source of truth—while keeping a clean provider interface in case
+      future scale ever justifies a dedicated read store. I use the same evidence-first habit on
+      stack and UX choices, like benchmarking mobile rendering engines on app size and frame rate
+      before picking a framework.
+    sort_order: 8
+
+  - prompt_key: work_style
+    category: Leadership & collaboration
+    question: "How do you work best on a team—speed vs. rigor, code review, and remote/hybrid collaboration?"
+    rubric_guidance: "Be candid about balancing high-cadence shipping with automated verification, concise diffs, and closing last-5% operational details."
+    evidence_hints:
+      - "High-velocity AI-harness workflow (parallel worktrees, progressive AGENTS.md, ADRs) paired with strong automated CI/RLS/eval gates."
+      - "Self-aware about GitClear's 'Power User Paradox': actively tightening diff leanness, pruning superseded code/monoliths, and finishing last-5% rollout steps."
+      - "Proven remote/async collaboration across distributed healthcare & consumer teams (Seattle, LA, Bay Area)."
+    answer: >-
+      I do my best work on high-ownership, low-bureaucracy teams—remote, hybrid, or in-person in
+      the Bay Area—that pair fast execution with strong automated testing and thoughtful code
+      review. I use modern AI-assisted engineering workflows aggressively, paired with a
+      "definitive, not defensive" coding style: validate inputs clearly at boundaries, let bugs
+      fail loudly instead of hiding them behind fallbacks, and keep code reviews centered on
+      invariants and simplicity. Moving fast has also taught me to stay disciplined about keeping
+      diffs lean, cleaning up retired code early, and finishing the last operational details before
+      moving on.
+    sort_order: 9
+
+  - prompt_key: next_role_goals
+    category: Goals & fit
+    question: "What are you looking for in your next Senior Engineering role, team, and company stage?"
+    rubric_guidance: "Clarify why you're targeting high-ownership Senior IC roles where systems craft, product impact, and team rigor align."
+    evidence_hints:
+      - "Targeting Senior Software / Backend / Full-Stack / Distributed Systems / AI Systems IC roles (explicitly filtering out Staff/Principal/EM titles)."
+      - "Excited by high-bar teams solving real distributed systems, durable workflows, multi-tenant Postgres, or production AI infrastructure problems."
+      - "Bringing founder-level ownership and end-to-end product sense to a focused engineering org with strong distribution and real production scale."
+    answer: >-
+      I'm targeting high-ownership Senior Software Engineer IC roles (Backend, Full-Stack,
+      Distributed Systems, or AI Systems) at strong engineering-led companies—both established tech
+      leaders and high-caliber growth-stage startups. After building multiple complex systems from
+      zero as a startup CTO, I want to bring founder-level ownership and execution speed to a sharp
+      team that already has real distribution and production traffic at scale, where strong peer
+      review and real-world operational demands push my craft even further.
+    sort_order: 10
+
+  - prompt_key: exciting_problems
+    category: Goals & fit
+    question: "What technical domains or problem spaces energize you most right now?"
+    rubric_guidance: "Connect your favorite problem spaces directly to systems you've recently built and want to go deeper on."
+    evidence_hints:
+      - "Durable execution & workflow orchestration (Temporal, Cloudflare Workflows, transactional outboxes, replay gates)."
+      - "High-integrity AI & agent infrastructure (fail-closed evals, MCP OAuth 2.1, PHI/compliance firewalls)."
+      - "Realtime distributed systems, multi-tenant PostgreSQL internals (RLS, GiST, PgBouncer), and design-system-driven full-stack craft."
+    answer: >-
+      I'm most energized by three areas: durable distributed systems (workflow engines like
+      Temporal, transactional outboxes, state machines, and multi-tenant PostgreSQL), production AI
+      and agent infrastructure (deterministic evaluations, safety/privacy firewalls, and tool-use
+      protocols like MCP), and high-craft full-stack product engineering where clean backend
+      architecture meets fast, uncluttered interfaces.
+    sort_order: 11
+
+  - prompt_key: beyond_resume
+    category: Positioning
+    question: "Tell us something impressive or memorable we won't learn from your resume."
+    rubric_guidance: "Surface the hidden creative/technical superpowers omitted from your 1-page healthcare-focused resume."
+    evidence_hints:
+      - "Solo-built Luvli (31 iOS TestFlight builds in 22 coding days) with custom Impeller GLSL circadian shaders, a pure-Dart RFC-2083 PNG encoder, and Cloudflare Durable Objects."
+      - "Built luvli-social-studio in 41.8 hours with Cloudflare Containers (FFmpeg/Sharp), 7-day sleeping Workflows, and a spec-compliant MCP OAuth 2.1 server."
+      - "Authored 30 Paper design files (>2,100 artboards) across 4 token systems with CI WCAG 2.1 AA contrast and design-ratchet enforcement."
+    answer: >-
+      Because my resume focuses on backend and healthcare AI systems, it leaves out my hands-on
+      work in real-time 2D graphics and product design. On the side, I solo-built a consumer iOS
+      app in under a month featuring custom GLSL lighting shaders, a pure-Dart image encoder
+      (~8–10x faster than GPU readback for live avatar compositing), and a Cloudflare Durable
+      Objects backend—and I design my own interfaces end-to-end with automated contrast and layout
+      checks in CI.
+    sort_order: 12
+
+achievements:
+  - slug: chartflow-clinical-platform
+    title: "Chartflow Multi-Service Clinical AI & Operations Platform"
+    project_or_company: "Chartflow (ai-scribe)"
+    timeframe: "Apr 2026 – Dec 2026"
+    category: "Distributed Systems & Healthcare AI"
+    summary: >-
+      Architected and shipped a multi-platform home-health clinical AI platform spanning 5
+      microservices, 275 Postgres tables, 1,141 routes, 140 Next.js pages, 53 Flutter screens
+      with a 635-LOC SwiftUI ActivityKit Live Activity, and 84 production deploys (~0.9/day).
+    technical_details: >-
+      Built Fastify/Drizzle/Postgres backend, Python Vertex AI async worker, AssemblyAI v3
+      streaming STT, OASIS-E2 catalog/verifier, pure table-driven CMS PDGM HIPPS Grouper
+      (cy2026/cy2027 golden claims), 6 AI coordinators with cross-language byte-pinned fail-closed
+      guardrails (shared/src/guardrails/engine.ts <-> agents/guardrails.py), stateless
+      decision-model PHI firewall, self-hosted Temporal orchestration, 6,000-user Cloud Run
+      WebSocket + Firestore + Redis gateway, 32-vCPU GCP Spot VM CI farm + GitHub Merge Queue,
+      and 174-token Paper Design System v9 enforced by a 1,030-LOC CI design-ratchet test.
+    impact: >-
+      Sustained ~34 first-parent PRs/wk inside a 5.14M LOC repo with 84 prod-* deploys, live
+      clinical pilot use with design partner, $55–58/clinician/mo unit-economics model ($0.195/visit),
+      and blind Paper UX score lift from 5.1/10 to 6.67–7.67.
+    truth_caveats: >-
+      100% solo for the first 5 months (Apr–Aug 2026) and 92.3% of total insertions overall
+      (teammate Toby Tran joined Sep 12; George Li Dec 18). rls-registry.ts enforces runtime
+      Postgres RLS on 6/136 PHI tables (132 baselined to app-layer withTenantScope); pre-revenue
+      pilot stage and agent_tick_paused=true in prod.
+    tags:
+      - TypeScript
+      - Python
+      - PostgreSQL
+      - Temporal
+      - GCP
+      - Flutter
+      - SwiftUI
+      - Next.js
+      - HIPAA
+      - AI Guardrails
+    source_ref: "d2890f0e/competency-benchmark-report.md"
+
+  - slug: ehr-direct-api-sync
+    title: "Solo Direct-API Multi-Vendor EHR Sync & KMS Credential Vault"
+    project_or_company: "Chartflow (ehr-integration)"
+    timeframe: "Nov 20 – Dec 20, 2026 (15 active days)"
+    category: "Integrations & Security"
+    summary: >-
+      Built a standalone 39-endpoint Fastify + Temporal EHR sync service 100% solo (69/69 commits,
+      28 PRs), pivoting WellSky from Playwright to a clean-room direct ColdFusion HTTP API
+      (-49.4k/+15.1k LOC) with Cloud KMS vaulting and 974 tests.
+    technical_details: >-
+      Implemented Cloud KMS + FORCE RLS + NOLOGIN Postgres credential vault, binary v2 KMS
+      AAD-re-sealing cross-tenant command cipher, single-pass <*> JSON scanner, zero-dep RFC 6238
+      TOTP 2FA with 3-second window-boundary waiter, 4-step OASIS-E2 write-back, 10 therapy note
+      draft layouts, MatrixCare Playwright fallback with lockout circuit breakers, Temporal
+      account-gate priority semaphore, durable HMAC webhook outbox, and Cloud Run OIDC deploy.
+    impact: >-
+      Live-verified WellSky direct-API full draft write-back and TOTP 2FA in 15 active coding days
+      with 974 automated tests (0.94:1 test-to-prod LOC ratio) and 113.9k total authored LOC.
+    truth_caveats: >-
+      MatrixCare remains Playwright read/extract; automated DB migration runner, vault role grant
+      bootstrap, and IaC Cloud Schedulers for internal drains were still pending at audit time, along
+      with 4 ACCEPTED_RISKS.md sign-offs.
+    tags:
+      - TypeScript
+      - Fastify
+      - Temporal
+      - Cloud KMS
+      - PostgreSQL FORCE RLS
+      - TOTP
+      - Playwright
+      - EHR
+    source_ref: "d2890f0e/competency-benchmark-report.md"
+
+  - slug: ai-insurance-rulegraph
+    title: "Zero-PHI Go Bitemporal RuleGraph & AOT CEL Billing Engine"
+    project_or_company: "Chartflow (ai-insurance)"
+    timeframe: "Nov 16 – Dec 21, 2026"
+    category: "Backend Architecture & Compilers"
+    summary: >-
+      Architected a zero-PHI Go billing and denial-healing engine featuring a bitemporal PG18
+      RuleGraph (GiST exclusion constraints), AOT cel-go compiler, flat-slab CSR adjacency index,
+      and a 986-LOC False Claims Act & Zero-PHI firewall backed by 3,672 Go tests.
+    technical_details: >-
+      Authored initial scaffold, Go ADR, GCP/OpenTofu write-only secret hardening, 112-token
+      obsidian Paper design system (CI CSS-AST WCAG AA verified), and the Dec 21 6-wave PR #805/#806
+      overhaul (+136.8k/-388.6k LOC) retiring FalkorDB, Neo4j, Qdrant, and vendored Temporal UI in
+      favor of single PG18 + 5 distroless Go binaries, KMS-signed gRPC bundles, and closed-loop
+      835/PLB denial healing.
+    impact: >-
+      Eliminated multi-database sync complexity while consolidating onto deterministic AOT CEL
+      evaluation, pointer-free CSR graph traversal, and 3,672 Go tests (+ 71 TS / 5 py / 9 tofu)
+      with zero stubs or TODOs in Wave 1–5 prod code.
+    truth_caveats: >-
+      Two-engineer effort: teammate Toby Tran authored 99.25% of commits building the operational
+      platform (PRs #1–#804, live pre-Wave-5 MVP in GCP prod), while Erik drove architecture,
+      security/Tofu PRs, Paper DS, and the Dec 21 Wave 1–5 RuleGraph overhaul merged on origin/dev
+      (awaiting prod.tfvars promotion).
+    tags:
+      - Go
+      - gRPC
+      - CEL
+      - PostgreSQL 18
+      - GiST
+      - OpenTofu
+      - Zero-PHI
+      - FCA
+    source_ref: "d2890f0e/competency-benchmark-report.md"
+
+  - slug: luvli-mobile-graphics-edge
+    title: "Luvli Consumer Mobile, Custom GLSL Shaders & Cloudflare Edge Platform"
+    project_or_company: "Luvli (couples-app)"
+    timeframe: "Nov 26 – Dec 22, 2026 (22 coding days)"
+    category: "Mobile, Graphics & Realtime Edge"
+    summary: >-
+      Built and shipped a consumer mobile app and realtime edge backend 100% solo (183/183 main
+      commits, 54 PRs) across 31 iOS TestFlight builds (1.0.0+31), custom Impeller GLSL shaders,
+      Cloudflare Durable Objects, and 3,259 Dart tests.
+    technical_details: >-
+      Ran empirical Flutter+Flame (19.5 MB, 60 fps) vs Embedded Godot 4.7 (203 MB) / Unity spike;
+      wrote circadian_sprite_lit.frag (BT.709 warm subsurface skin preservation) and 2-pass
+      house_lightmap.frag shaders; built pure-Dart RFC-2083 uncompressed PNG encoder (~8–10x
+      faster than GPU readback), deterministic Rive RML compilers (96 outfits, 5 pets, 10 social
+      animations), 3D BVH->2D retargeter, 25-bone Canvas.drawVertices skinner, SQLite-backed
+      hibernating SpaceRoom Durable Object, direct ES256 APNs & OAuth2 FCM push, Supabase PG18
+      (43 migrations, 34 tables, 77 RLS policies verified in CI), 5 WidgetKit + 2 ActivityKit
+      extensions, AVAudioEngine mixer, and Next.js landing (luvli.app).
+    impact: >-
+      Reached 31 TestFlight releases in 22 consecutive coding days with live api.luvli.app and
+      luvli.app, full CI PG18 RLS verification, and 3,259 automated Dart tests.
+    truth_caveats: >-
+      Currently in iOS TestFlight (pre-launch consumer traffic); repository still contains ~100k+
+      LOC of frozen/superseded pipelines (ios/, drawn/modular/, blender-rig/) and stale AGENTS.md
+      references.
+    tags:
+      - Flutter
+      - Impeller GLSL
+      - Rive
+      - SwiftUI
+      - WidgetKit
+      - ActivityKit
+      - Cloudflare Durable Objects
+      - PostgreSQL 18 RLS
+      - APNs
+    source_ref: "d2890f0e/competency-benchmark-report.md"
+
+  - slug: luvli-social-studio
+    title: "Luvli Social Studio: Containerized Media, Workflows & MCP OAuth 2.1"
+    project_or_company: "Luvli (luvli-social-studio)"
+    timeframe: "Dec 19 – Dec 22, 2026 (41.8 hours)"
+    category: "Full-Stack Web & AI Automation"
+    summary: >-
+      Shipped a full-stack AI video and growth automation studio live at studio.luvli.app in 41.8
+      hours (96.9% Erik insertions), combining Next.js 16, Cloudflare Containers, 7-day sleeping
+      Cloudflare Workflows, R2, and a spec-compliant MCP OAuth 2.1 server.
+    technical_details: >-
+      Integrated Next.js 16 + React 19 + dual SQLite/Postgres Drizzle ORM + Cloudflare Containers
+      running native FFmpeg/ffprobe/Sharp + 7-day sleeping Cloudflare Workflows ($0 idle compute) +
+      R2 media storage + full MCP OAuth 2.1 Authorization Server (RFC 8414/9728, Dynamic Client
+      Registration, PKCE S256) + 1,541-LOC local agy lease-queue bridge worker + Meta Graph v22.0
+      OAuth/Ads/Reels publisher + Empirical Bayes forecaster + 60-token Paper Dark Design System.
+    impact: >-
+      Delivered 53.7k prod LOC + 12.5k test LOC (167 tests) in 41.8 hours with live deployment at
+      studio.luvli.app.
+    truth_caveats: >-
+      96.9% Erik (+83.3k/-1.6k across 5 commits); Kevin Nguyen contributed 9 initial creative/asset
+      commits (+2.7k). Initial 74.7k-LOC platform landed in one large commit and GitHub Actions CI
+      was not yet configured at audit time.
+    tags:
+      - Next.js 16
+      - React 19
+      - Cloudflare Containers
+      - Cloudflare Workflows
+      - MCP
+      - OAuth 2.1
+      - FFmpeg
+      - Meta Graph API
+    source_ref: "d2890f0e/web-developer-capability-spec-sheet.md"
+
+  - slug: frontier-harness-engineering
+    title: "Multi-Agent Engineering Harnesses & CI-Enforced Design Systems"
+    project_or_company: "Cross-Portfolio (Chartflow, EHR, Insurance, Luvli)"
+    timeframe: "Oct 2026 – Dec 2026"
+    category: "Developer Tooling & Design Engineering"
+    summary: >-
+      Engineered deterministic multi-agent workflows and CI-enforced Paper design systems across 4
+      codebases and 30 Paper files (>2,100 artboards), converting high-speed AI code generation
+      into verified, design-locked production builds.
+    technical_details: >-
+      Built isolated git worktree harnesses with progressive AGENTS.md, real-PG18 CI RLS policy
+      verifiers, byte-pinned cross-language golden fixtures, Go depguard/forbidigo fences, and
+      CI WCAG 2.1 AA contrast (contrast.test.ts) + 1,030-LOC design-ratchet.test.ts gates.
+      Authored 4 Paper token systems (174 / 112 / 103 / 60 tokens) and ran blind anonymous VLM
+      UX benchmarks against Linear (7.22–8.11), Claude (6.89–8.67), and Zoho (4.33).
+    impact: >-
+      Lifted Chartflow's blind UX score from 5.1/10 (428-screen self-audit) to 6.67–7.67 and
+      maintained high shipping throughput across 4 simultaneous codebases (~6.45M authored LOC).
+    truth_caveats: >-
+      High velocity also produced GitClear's 'Power User Paradox': 160+ >1k-LOC monoliths in
+      ai-scribe, doc drift in AGENTS.md/README.md, and built-ahead features waiting on final prod
+      activation.
+    tags:
+      - Multi-Agent Harnesses
+      - Design Systems
+      - Paper
+      - WCAG 2.1 AA
+      - CI/CD
+      - PostgreSQL RLS
+      - Verification Gates
+    source_ref: "d2890f0e/competency-benchmark-report.md"
+
+  - slug: stackline-distributed-commerce
+    title: "Distributed Checkout, XState Crawlers & Go/TS Ads Scheduler"
+    project_or_company: "Stackline"
+    timeframe: "Jul 2024 – Apr 2026"
+    category: "Distributed Systems & Automation"
+    summary: >-
+      Built enterprise distributed commerce infrastructure at Stackline, spanning server-side
+      checkout-as-a-service, XState-driven Chrome crawlers, a Go/TS ads scheduler, and parallel
+      content-generation workflows.
+    technical_details: >-
+      Redesigned Amazon Vendor and Seller Central crawlers using a custom Chrome browser and
+      XState state-machine architecture to reduce erroneous crawls; built a distributed
+      server-side checkout-as-a-service platform for enterprise order processing; architected a
+      time-zone-aware Amazon Ads scheduling microservice in Go and TypeScript; implemented a
+      parallel execution framework for content-generation workflows.
+    impact: >-
+      Reduced erroneous marketplace crawls, supported high-volume enterprise order processing,
+      automated time-zone-accurate ad campaign operations, and increased content-generation
+      throughput while preserving data consistency.
+    truth_caveats: >-
+      Grounded strictly in profile/experience_bank.yaml (proprietary Stackline codebases were not
+      locally audited in d2890f0e).
+    tags:
+      - Go
+      - TypeScript
+      - Node.js
+      - XState
+      - Chrome
+      - AWS
+      - Distributed Systems
+    source_ref: "profile/experience_bank.yaml"
+
+  - slug: breaking-hits-edenspiekermann
+    title: "Wav2Vec/BERT Audio ML Pipelines & Enterprise Banking/Biotech Web Apps"
+    project_or_company: "Breaking Hits & Edenspiekermann"
+    timeframe: "Mar 2023 – Jul 2024"
+    category: "ML Pipelines & Frontend Systems"
+    summary: >-
+      Built daily large-scale Wav2Vec/BERT audio classification pipelines as Founding Full Stack
+      Engineer at Breaking Hits, after leading Next.js banking/biotech apps and a reusable
+      TypeScript UI library at Edenspiekermann.
+    technical_details: >-
+      At Breaking Hits (Oct 2023 – Jul 2024), built Python/PyTorch/TensorFlow ML pipelines
+      processing large-scale audio tracks daily with Wav2Vec and BERT. At Edenspiekermann (Mar
+      2023 – Sep 2023), led Next.js/TypeScript/GraphQL enterprise apps for banking and biotech
+      clients and built a reusable TypeScript UI component library adopted across multiple projects.
+    impact: >-
+      Improved audio content classification accuracy at scale at Breaking Hits and accelerated
+      enterprise frontend delivery with improved performance, reliability, and monitoring at
+      Edenspiekermann.
+    truth_caveats: >-
+      Grounded strictly in profile/experience_bank.yaml (proprietary client/company codebases were
+      not locally audited in d2890f0e).
+    tags:
+      - Python
+      - PyTorch
+      - TensorFlow
+      - Wav2Vec
+      - BERT
+      - Next.js
+      - TypeScript
+      - Design Systems
+    source_ref: "profile/experience_bank.yaml"
