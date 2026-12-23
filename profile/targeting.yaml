@@ -1,0 +1,159 @@
+# Deterministic Scope & Targeting Rules (ARTEX-style Scope Gate)
+#
+# Tuned for Senior Software Engineer / Distributed Systems / Full-Stack / AI Systems
+# roles at big tech companies and medium-sized startups.
+
+target_titles:
+  include_keywords:
+    - senior software engineer
+    - senior engineer, backend
+    - senior backend
+    - senior full stack
+    - senior full-stack
+    - senior systems engineer
+    - senior infrastructure
+    - senior platform
+    - senior product engineer
+    - senior ai engineer
+    - senior ml engineer
+    - senior distributed
+    - staff software engineer
+    - software engineer
+    - backend engineer
+    - backend/api
+    - full stack engineer
+    - full-stack engineer
+    - fullstack
+    - ai engineer
+    - research engineer
+    - systems engineer
+    - infrastructure engineer
+    - platform engineer
+    - product engineer
+  exclude_keywords:
+    - intern
+    - internship
+    - new grad
+    - university grad
+    - early career
+    - manager
+    - engineering manager
+    - director
+    - vp of
+    - vice president
+    - senior staff
+    - sr. staff
+    - sales
+    - recruiter
+    - marketing
+    - account executive
+    - customer success
+    - solutions architect
+    - field engineer
+    - forward deployed
+    - security analyst
+    - help desk
+    - qa manual
+    - test engineer
+    - ios
+    - android
+    - ios engineer
+    - android engineer
+    - business systems
+    - design systems
+    - embedded
+    - firmware
+    - hardware
+
+locations:
+  allow_remote: true
+  preferred_cities:
+    - san jose
+    - san francisco
+    - sf
+    - bay area
+    - mountain view
+    - palo alto
+    - sunnyvale
+    - menlo park
+    - santa clara
+    - redwood city
+    - seattle
+    - sea
+    - bellevue
+    - los angeles
+    - new york
+    - nyc
+    - remote
+    - united states
+    - us
+    - usa
+    - california
+  exclude_locations:
+    - uk only
+    - eu only
+    - europe only
+    - india only
+    - canada only
+    - emea
+    - apac
+    - europe
+    - brazil
+    - poland
+    - spain
+    - greece
+    - canada
+    - uk
+    - india
+    - germany
+    - france
+    - australia
+    - japan
+    - singapore
+    - denmark
+    - london
+    - dublin
+    - berlin
+    - toronto
+    - bangalore
+    - sydney
+    - tokyo
+
+companies:
+  # Never apply to these (case-insensitive substring match)
+  blocklist:
+    - chartflow
+    - stackline
+  # Priority boost during triage scoring (big tech + high-signal medium startups)
+  priority:
+    - anthropic
+    - openai
+    - stripe
+    - databricks
+    - figma
+    - cloudflare
+    - coinbase
+    - airbnb
+    - ramp
+    - linear
+    - temporal
+    - plaid
+    - discord
+    - vercel
+    - notion
+    - kalshi
+    - scale ai
+
+thresholds:
+  min_triage_score: 7.0          # 0-10 score required to advance to resume tailoring
+  reapply_cooldown_days: 90      # Skip same company+title within cooldown window
+  max_applications_per_day: 15   # Global daily submission brake
+  max_per_host_per_hour: 20      # Polite egress governor per ATS host
+  min_host_delay_seconds: 1.5    # Minimum spacing between requests to the same host
+
+submit_policy:
+  # Default safety mode:
+  #   dry-run  -> inspect form & draft answers only, no form fills
+  #   stage    -> fill form + upload PDF + save screenshot, STOP before Submit
+  #   auto     -> submit clean forms with zero missing fields & zero CAPTCHA/2FA
+  default_mode: stage

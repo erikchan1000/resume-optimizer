@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jobswarm"
+version = "0.1.0"
+description = "ARTEX-inspired autonomous job-application and resume-tailoring agentic system driven by agy."
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.27",
+  "psycopg[binary]>=3.1",
+  "pydantic>=2.7",
+  "pymupdf>=1.24",
+  "pyyaml>=6.0",
+  "beautifulsoup4>=4.12",
+  "playwright>=1.45",
+  "python-docx>=1.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+
+[project.scripts]
+jobswarm = "jobswarm.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

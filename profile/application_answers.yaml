@@ -1,0 +1,47 @@
+# Deterministic Application Form Profile
+#
+# Values set to `null` are INTENTIONALLY unset.
+# When an ATS form asks for a field whose value is `null`, the apply worker MUST NOT
+# guess—it records a `side_question` in SQLite and pauses for Erik to answer once.
+
+identity:
+  first_name: Erik
+  last_name: Chan
+  full_name: Erik Chan
+  email: erikchan1010@gmail.com
+  phone: "(909) 438-1726"
+  city: San Jose
+  state: California
+  state_code: CA
+  country: United States
+  postal_code: null
+  linkedin: https://www.linkedin.com/in/ErikChan01
+  github: https://github.com/erikchan1000
+  website: https://erikchan1000.github.io/threejs-portfolio/
+
+employment:
+  current_company: Chartflow
+  current_title: Co-Founder & CTO
+  years_of_experience: 4
+  notice_period: "2 weeks"
+  earliest_start_date: null
+
+work_authorization:
+  # Fill these explicitly before running live ATS submissions.
+  authorized_in_us: null          # true / false
+  requires_sponsorship: null      # true / false
+  willing_to_relocate: null       # true / false
+
+compensation:
+  desired_base_usd: null          # e.g. 200000
+  desired_total_comp_usd: null
+
+eeo_voluntary:
+  # Set to exact preference or "Decline to self-identify"
+  gender: null
+  race_ethnicity: null
+  veteran_status: null
+  disability_status: null
+
+standard_prompts:
+  how_did_you_hear: "Company Careers Page"

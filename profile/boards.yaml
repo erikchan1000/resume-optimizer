@@ -1,0 +1,109 @@
+# Seed ATS Boards for Deterministic Discovery (`jobswarm discover`)
+# 30 live-verified HTTP 200 Big Tech & high-signal startup boards.
+#
+# Supported providers:
+#   - greenhouse       (https://boards-api.greenhouse.io/v1/boards/<slug>/jobs?content=true)
+#   - lever            (https://api.lever.co/v0/postings/<slug>?mode=json)
+#   - ashby            (https://api.ashbyhq.com/posting-api/job-board/<slug>)
+#   - rippling         (https://api.rippling.com/platform/api/ats/v1/board/<slug>/jobs)
+#   - workable         (https://apply.workable.com/api/v1/widget/accounts/<slug>?details=true)
+#   - smartrecruiters  (https://api.smartrecruiters.com/v1/companies/<slug>/postings)
+
+boards:
+  # Tier 1: Big Tech / Large-Scale Tech (9 boards)
+  - company: Anthropic
+    provider: greenhouse
+    slug: anthropic
+  - company: OpenAI
+    provider: ashby
+    slug: openai
+  - company: Databricks
+    provider: greenhouse
+    slug: databricks
+  - company: Roblox
+    provider: greenhouse
+    slug: roblox
+  - company: Coinbase
+    provider: greenhouse
+    slug: coinbase
+  - company: Robinhood
+    provider: greenhouse
+    slug: robinhood
+  - company: DoorDash
+    provider: greenhouse
+    slug: doordashusa
+  - company: Stripe
+    provider: greenhouse
+    slug: stripe
+  - company: Scale AI
+    provider: greenhouse
+    slug: scaleai
+
+  # Tier 2: AI & Infra Startups — Series B-D (8 boards)
+  - company: Temporal
+    provider: ashby
+    slug: temporal
+  - company: ClickHouse
+    provider: ashby
+    slug: clickhouse
+  - company: Harvey
+    provider: ashby
+    slug: harvey
+  - company: Perplexity
+    provider: ashby
+    slug: perplexity
+  - company: Crusoe
+    provider: ashby
+    slug: crusoe
+  - company: Together AI
+    provider: greenhouse
+    slug: togetherai
+  - company: Replit
+    provider: ashby
+    slug: replit
+  - company: LiveKit
+    provider: ashby
+    slug: livekit
+
+  # Tier 3: Fintech & DevTools Startups (7 boards)
+  - company: Plaid
+    provider: ashby
+    slug: plaid
+  - company: Ramp
+    provider: ashby
+    slug: ramp
+  - company: Mercury
+    provider: greenhouse
+    slug: mercury
+  - company: Sentry
+    provider: ashby
+    slug: sentry
+  - company: Cribl
+    provider: ashby
+    slug: cribl
+  - company: Vercel
+    provider: greenhouse
+    slug: vercel
+  - company: Linear
+    provider: ashby
+    slug: linear
+
+  # Tier 4: HealthTech / Healthcare-AI Startups (6 boards)
+  - company: Commure
+    provider: ashby
+    slug: commure
+  - company: Hinge Health
+    provider: ashby
+    slug: hinge-health
+  - company: Headway
+    provider: ashby
+    slug: headway
+  - company: Assort Health
+    provider: ashby
+    slug: assorthealth
+  - company: Ambience Healthcare
+    provider: ashby
+    slug: ambiencehealthcare
+  - company: Pomelo Care
+    provider: ashby
+    slug: pomelo-care

@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "provider": "ashby",
+  "company": "_default",
+  "description": "Default headless Ashby application staging flow (direct /application URL or Overview tab fallback).",
+  "url_pattern": "jobs\\.ashbyhq\\.com",
+  "default_frame_url": null,
+  "verified_at": "2026-12-22T19:07:00+00:00",
+  "custom_questions": [],
+  "steps": [
+    {
+      "id": "open_form",
+      "action": "goto",
+      "value": "{{url}}",
+      "timeout_ms": 30000
+    },
+    {
+      "id": "open_application_tab_if_overview",
+      "action": "click",
+      "selector": "button:has-text('Apply for this Job')",
+      "fallback_selectors": ["a:has-text('Application')", "button:has-text('Application')"],
+      "optional": true,
+      "timeout_ms": 2500
+    },
+    {
+      "id": "guard_initial",
+      "action": "assert_no_blocker"
+    },
+    {
+      "id": "wait_name",
+      "action": "wait_selector",
+      "selector": "#_systemfield_name",
+      "fallback_selectors": ["input[name='_systemfield_name']"],
+      "timeout_ms": 10000
+    },
+    {
+      "id": "fill_name",
+      "action": "fill",
+      "selector": "#_systemfield_name",
+      "fallback_selectors": ["input[name='_systemfield_name']"],
+      "value": "{{identity.full_name}}"
+    },
+    {
+      "id": "fill_email",
+      "action": "fill",
+      "selector": "#_systemfield_email",
+      "fallback_selectors": ["input[name='_systemfield_email']", "input[type='email']"],
+      "value": "{{identity.email}}"
+    },
+    {
+      "id": "upload_resume",
+      "action": "upload_resume",
+      "selector": "#_systemfield_resume",
+      "fallback_selectors": ["input[type='file'][id*='resume' i]", "input[type='file']"],
+      "value": "{{resume_pdf}}"
+    },
+    {
+      "id": "guard_before_stage",
+      "action": "assert_no_blocker"
+    },
+    {
+      "id": "stage_halt",
+      "action": "stop_before_submit"
+    }
+  ]
+}

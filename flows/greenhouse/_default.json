@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "provider": "greenhouse",
+  "company": "_default",
+  "description": "Default headless Greenhouse application staging flow (direct job-boards.greenhouse.io or embedded iframe).",
+  "url_pattern": "greenhouse\\.io|careers/apply",
+  "default_frame_url": null,
+  "verified_at": "2026-12-22T19:07:00+00:00",
+  "custom_questions": [],
+  "steps": [
+    {
+      "id": "open_form",
+      "action": "goto",
+      "value": "{{url}}",
+      "timeout_ms": 30000
+    },
+    {
+      "id": "open_apply_form_if_landing",
+      "action": "click",
+      "selector": "a:has-text('Apply for this role')",
+      "fallback_selectors": [
+        "button:has-text('Apply for this role')",
+        "a:has-text('Apply now')",
+        "button:has-text('Apply now')",
+        "a:has-text('Apply for this job')",
+        "button:has-text('Apply for this job')"
+      ],
+      "optional": true,
+      "timeout_ms": 4000
+    },
+    {
+      "id": "guard_initial",
+      "action": "assert_no_blocker"
+    },
+    {
+      "id": "wait_first_name",
+      "action": "wait_selector",
+      "selector": "#first_name",
+      "fallback_selectors": ["input[name='first_name']", "input[autocomplete='given-name']"],
+      "timeout_ms": 10000
+    },
+    {
+      "id": "fill_first_name",
+      "action": "fill",
+      "selector": "#first_name",
+      "fallback_selectors": ["input[name='first_name']"],
+      "value": "{{identity.first_name}}"
+    },
+    {
+      "id": "fill_last_name",
+      "action": "fill",
+      "selector": "#last_name",
+      "fallback_selectors": ["input[name='last_name']"],
+      "value": "{{identity.last_name}}"
+    },
+    {
+      "id": "fill_email",
+      "action": "fill",
+      "selector": "#email",
+      "fallback_selectors": ["input[name='email']", "input[type='email']"],
+      "value": "{{identity.email}}"
+    },
+    {
+      "id": "fill_phone",
+      "action": "fill",
+      "selector": "#phone",
+      "fallback_selectors": ["input[name='phone']", "input[type='tel']"],
+      "value": "{{identity.phone}}"
+    },
+    {
+      "id": "upload_resume",
+      "action": "upload_resume",
+      "selector": "#resume",
+      "fallback_selectors": ["input[type='file'][name*='resume' i]", "input[type='file']"],
+      "value": "{{resume_pdf}}"
+    },
+    {
+      "id": "guard_before_stage",
+      "action": "assert_no_blocker"
+    },
+    {
+      "id": "stage_halt",
+      "action": "stop_before_submit"
+    }
+  ]
+}

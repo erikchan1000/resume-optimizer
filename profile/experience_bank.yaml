@@ -1,0 +1,175 @@
+# Canonical Experience Bank (Truth Source of Truth)
+# Synced verbatim from ~/Downloads/Erik_Chan_Resume.pdf (Dec 21, 2026).
+#
+# HARD INVARIANT:
+# Every tailored resume bullet MUST cite one or more `id` values from this file.
+# Agents may reframe, reorder, and tighten phrasing for a target JD, but may NEVER:
+#   - alter employer names, titles, locations, dates, schools, or GPA
+#   - invent technologies, scale numbers, or percentages absent from the cited source
+#   - fabricate new roles or projects
+
+contact:
+  name: Erik Chan
+  email: erikchan1010@gmail.com
+  phone: "(909) 438-1726"
+  location: San Jose, CA
+  linkedin: https://www.linkedin.com/in/ErikChan01
+  github: https://github.com/erikchan1000
+  website: https://erikchan1000.github.io/threejs-portfolio/
+
+experience:
+  - id: exp-chartflow
+    company: Chartflow
+    location: Rowland Heights, CA
+    dates: Apr 2026 - Present
+    role: Co-Founder & CTO
+    tech_stack:
+      - TypeScript
+      - Go
+      - Python
+      - Temporal
+      - gRPC
+      - PostgreSQL
+      - GCP
+      - Terraform
+    bullets:
+      - id: exp-chartflow-1
+        text: Led a 3-engineer team across a 3-repo HIPAA platform, architecting PostgreSQL multi-tenancy with a compile-time RLS registry, tenant-composite foreign keys, and Cloud KMS CMEK.
+        tags: [leadership, multi-tenancy, postgresql, rls, security, hipaa, kms, architecture]
+        metrics: ["3", "3-repo"]
+      - id: exp-chartflow-2
+        text: Built a clinical decision-model pipeline with fail-closed CI evals and a multi-stage PHI scrubber to reduce missed urgency and improve de-id recall.
+        tags: [ai-systems, llm-evals, ci-evals, ml-pipeline, privacy, healthcare, python]
+        metrics: []
+      - id: exp-chartflow-3
+        text: Architected self-hosted Temporal orchestration to replace DB-polling queues, adding a transactional outbox, claim-check codec, and live-history replay gates.
+        tags: [temporal, distributed-systems, workflow-orchestration, outbox, reliability, backend]
+        metrics: []
+      - id: exp-chartflow-4
+        text: Built a multi-vendor EHR integration service (direct API + stateless Playwright workers) for bidirectional chart sync and write-back, with Cloud KMS credential vaulting and lockout circuit breakers.
+        tags: [integrations, playwright, browser-automation, circuit-breakers, security, kms, distributed-systems]
+        metrics: []
+      - id: exp-chartflow-5
+        text: Engineered a zero-PHI Go billing engine with an AOT CEL-compiled bitemporal RuleGraph, KMS-signed hot-reload gRPC bundles, and a self-healing denial loop guarded by an FCA firewall and mutation evals.
+        tags: [go, grpc, cel, compiler, bitemporal, billing, security, kms, evals, backend]
+        metrics: []
+
+  - id: exp-stackline
+    company: Stackline
+    location: Seattle, WA
+    dates: Jul 2024 - Apr 2026
+    role: Full Stack Software Engineer
+    tech_stack:
+      - AWS (Lambda, Redshift, DynamoDB)
+      - Node.js
+      - React
+      - React Native
+      - C#
+      - Go
+    bullets:
+      - id: exp-stackline-1
+        text: Redesigned Amazon Vendor and Seller Central crawlers using a custom Chrome browser and XState state-machine architecture to reduce erroneous crawls.
+        tags: [browser-automation, chrome, xstate, state-machine, reliability, scraping]
+        metrics: []
+      - id: exp-stackline-2
+        text: Built a distributed server-side checkout-as-a-service platform supporting high-volume order processing for enterprise clients.
+        tags: [distributed-systems, backend, checkout, payments, ecommerce, architecture]
+        metrics: []
+      - id: exp-stackline-3
+        text: Architected a time-zone-aware scheduling microservice for Amazon Ads campaigns in Go and TypeScript to automate campaign operations.
+        tags: [go, typescript, microservices, scheduling, automation, ads, backend]
+        metrics: []
+      - id: exp-stackline-4
+        text: Implemented a parallel execution framework for content-generation workflows, significantly increasing system throughput while maintaining data consistency.
+        tags: [concurrency, distributed-systems, workflows, throughput, data-consistency, ai]
+        metrics: []
+
+  - id: exp-breaking-hits
+    company: Breaking Hits
+    location: Los Angeles, CA
+    dates: Oct 2023 - Jul 2024
+    role: Founding Full Stack Engineer
+    tech_stack:
+      - Python
+      - TensorFlow
+      - PyTorch
+      - NumPy
+      - Pandas
+      - scikit-learn
+    bullets:
+      - id: exp-breaking-1
+        text: Built production ML pipelines processing large-scale audio tracks daily using Wav2Vec and BERT, improving content classification accuracy.
+        tags: [ml, python, pytorch, tensorflow, nlp, audio, data-pipelines, founding-engineer]
+        metrics: []
+
+  - id: exp-edenspiekermann
+    company: Edenspiekermann
+    location: Los Angeles, CA
+    dates: Mar 2023 - Sep 2023
+    role: Full Stack Software Engineer
+    tech_stack:
+      - TypeScript
+      - Java
+      - C++
+      - Kotlin
+      - React Native
+      - Next.js
+      - AWS
+      - GraphQL
+      - Firebase
+    bullets:
+      - id: exp-eden-1
+        text: Led development of production Next.js applications for banking and biotech clients, improving performance, reliability, and monitoring over legacy systems.
+        tags: [nextjs, typescript, frontend, fintech, banking, biotech, observability, enterprise]
+        metrics: []
+      - id: exp-eden-2
+        text: Built a reusable TypeScript UI component library adopted across multiple enterprise projects to accelerate frontend development.
+        tags: [typescript, design-systems, frontend, react, component-library, developer-experience]
+        metrics: []
+
+# Optional project bank (omit on 1-page resume when 4 work experiences already fill page cleanly)
+projects: []
+
+skills:
+  Languages:
+    - TypeScript
+    - Python
+    - Go
+    - SQL
+    - JavaScript
+    - Rust
+    - C#
+    - Java
+    - C++
+    - Kotlin
+  "Distributed Systems & Infra":
+    - Temporal
+    - gRPC/Protobuf
+    - PostgreSQL (RLS)
+    - GCP (GKE, Cloud Run, Cloud KMS, Pub/Sub)
+    - Terraform
+    - Kubernetes
+    - Docker
+    - Redis
+    - AWS
+    - Git
+  "Frameworks & AI Systems":
+    - Fastify
+    - Node.js
+    - Next.js
+    - React
+    - React Native
+    - Playwright
+    - Vertex AI
+    - MCP
+    - LLM Evals
+    - REST APIs
+    - PyTorch
+    - TensorFlow
+
+education:
+  - id: edu-ucr
+    school: University of California, Riverside
+    degree: null
+    dates: Sep 2018 - Jun 2022
+    gpa: "3.91"
