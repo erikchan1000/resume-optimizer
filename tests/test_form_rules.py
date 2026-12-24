@@ -504,3 +504,40 @@ def test_work_auth_accuracy_attestation_is_other() -> None:
         "stop considering my application, withdraw any offer, or end my employment.*"
     )
     assert classify_work_auth_question(label) == "other"
+
+
+def test_configured_legal_disclosures_unblock_non_compete_and_arbitration() -> None:
+    answers = {
+        "identity": {"postal_code": None},
+        "employment": {"earliest_start_date": None},
+        "legal": {
+            "non_compete": False,
+            "arbitration_agreement": True,
+            "finra_oba": None,
+            "government_official": None,
+        },
+    }
+    assert (
+        detect_unprofiled_or_legal_blocker(
+            "Are you currently subject to any non-compete or non-solicitation agreement?",
+            True,
+            answers,
+        )
+        is None
+    )
+    assert (
+        detect_unprofiled_or_legal_blocker(
+            "Please review and acknowledge Roblox's Candidate Arbitration Agreement*",
+            True,
+            answers,
+        )
+        is None
+    )
+    assert (
+        detect_unprofiled_or_legal_blocker(
+            "Do you have any FINRA outside business activities?",
+            True,
+            answers,
+        )
+        is not None
+    )

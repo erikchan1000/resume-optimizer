@@ -45,3 +45,10 @@ eeo_voluntary:
 
 standard_prompts:
   how_did_you_hear: "Company Careers Page"
+
+legal:
+  # Explicitly confirmed candidate legal disclosure defaults (null = fail closed).
+  non_compete: false
+  arbitration_agreement: true
+  finra_oba: null
+  government_official: null

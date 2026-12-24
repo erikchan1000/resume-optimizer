@@ -108,6 +108,13 @@ class StandardPromptAnswers(StrictModel):
     how_did_you_hear: str
 
 
+class LegalDisclosureAnswers(StrictModel):
+    non_compete: bool | None = None
+    arbitration_agreement: bool | None = None
+    finra_oba: bool | None = None
+    government_official: bool | None = None
+
+
 class ApplicationAnswers(StrictModel):
     identity: IdentityAnswers
     employment: EmploymentAnswers
@@ -115,6 +122,7 @@ class ApplicationAnswers(StrictModel):
     compensation: CompensationAnswers
     eeo_voluntary: EeoAnswers
     standard_prompts: StandardPromptAnswers
+    legal: LegalDisclosureAnswers = Field(default_factory=LegalDisclosureAnswers)
 
 
 class TitleRules(StrictModel):
