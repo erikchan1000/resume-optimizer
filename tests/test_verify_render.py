@@ -260,14 +260,14 @@ def test_verify_pdf_layout_vertical_fill_warnings_and_orphan_lines(tmp_path: Pat
     assert under_report.vertical_fill_pct < 82.0
     assert any("< 82.0%" in w for w in under_report.warnings)
 
-    # 2. Well-filled (88%-95%) with an orphan wrap line
+    # 2. Well-filled (88%-95%) with an orphan wrap line fails by default
     good_pdf = tmp_path / "good.pdf"
     _write_synthetic_pdf(good_pdf, bottom_y=710.0, include_orphan=True)
     good_report = verify_pdf_layout(good_pdf, tmp_path / "good.png")
-    assert good_report.ok
+    assert not good_report.ok
     assert 82.0 <= good_report.vertical_fill_pct <= 96.5
     assert good_report.orphan_lines
-    assert any("orphan" in w.lower() for w in good_report.warnings)
+    assert any("orphan" in e.lower() for e in good_report.errors)
 
     # 3. Over-filled (> 96.5%)
     over_pdf = tmp_path / "over.pdf"
@@ -276,3 +276,93 @@ def test_verify_pdf_layout_vertical_fill_warnings_and_orphan_lines(tmp_path: Pat
     assert over_report.ok
     assert over_report.vertical_fill_pct > 96.5
     assert any("> 96.5%" in w for w in over_report.warnings)
+
+
+def test_quoted_skill_category_keys_rejected() -> None:
+    bank = _make_bank().model_copy(
+        update={
+            "skills": {
+                "Languages": ["Go", "Python", "TypeScript"],
+                "Distributed Systems & Infra": ["PostgreSQL", "Temporal", "Docker", "Kubernetes"],
+            }
+        }
+    )
+    tailored = _make_tailored(bank)
+    tailored.skills = {
+        "Languages": ["Go", "Python"],
+        '"Distributed Systems & Infra"': ["PostgreSQL", "Temporal"],
+        "'Languages'": ["TypeScript"],
+    }
+
+    report = verify_tailored_resume(tailored, bank)
+    assert not report.ok
+    by_field = {issue.field: issue.message for issue in report.errors}
+    assert 'skills."Distributed Systems & Infra"' in by_field
+    assert "quote" in by_field['skills."Distributed Systems & Infra"'].lower()
+    assert "yaml" in by_field['skills."Distributed Systems & Infra"'].lower()
+    assert "skills.'Languages'" in by_field
+    assert "quote" in by_field["skills.'Languages'"].lower()
+
+
+def test_unknown_skill_category_keys_rejected() -> None:
+    bank = _make_bank()
+    tailored = _make_tailored(bank)
+    tailored.skills = {
+        "Languages": ["Go", "Python"],
+        "Infrastructure": ["Docker", "Kubernetes"],
+        "Invented Category": ["PostgreSQL"],
+    }
+
+    report = verify_tailored_resume(tailored, bank)
+    assert not report.ok
+    by_field = {issue.field: issue.message for issue in report.errors}
+    assert "skills.Infrastructure" in by_field
+    assert "canonical" in by_field["skills.Infrastructure"].lower()
+    assert "skills.Invented Category" in by_field
+    assert "canonical" in by_field["skills.Invented Category"].lower()
+
+
+def test_canonical_skill_category_keys_accepted() -> None:
+    bank = _make_bank().model_copy(
+        update={
+            "skills": {
+                "Languages": ["Go", "Python", "TypeScript"],
+                "Distributed Systems & Infra": ["PostgreSQL", "Temporal", "Docker", "Kubernetes"],
+                "Frameworks & AI Systems": ["Playwright"],
+            }
+        }
+    )
+    tailored = _make_tailored(bank)
+    tailored.skills = {
+        "Languages": ["Go", "Python"],
+        "Distributed Systems & Infra": ["PostgreSQL", "Temporal"],
+        "Frameworks & AI Systems": ["Playwright"],
+    }
+
+    report = verify_tailored_resume(tailored, bank)
+    assert report.ok, report.errors
+
+
+def test_verify_pdf_layout_rejects_orphans_unless_allowed(tmp_path: Path) -> None:
+    orphan_pdf = tmp_path / "orphan.pdf"
+    _write_synthetic_pdf(orphan_pdf, bottom_y=710.0, include_orphan=True)
+
+    strict_report = verify_pdf_layout(orphan_pdf, tmp_path / "orphan_strict.png")
+    assert not strict_report.ok
+    assert strict_report.orphan_lines
+    assert any("orphan" in e.lower() for e in strict_report.errors)
+    assert not any("orphan" in w.lower() for w in strict_report.warnings)
+
+    explicit_strict = verify_pdf_layout(
+        orphan_pdf, tmp_path / "orphan_explicit_strict.png", allow_orphans=False
+    )
+    assert not explicit_strict.ok
+    assert any("orphan" in e.lower() for e in explicit_strict.errors)
+
+    allowed_report = verify_pdf_layout(
+        orphan_pdf, tmp_path / "orphan_allowed.png", allow_orphans=True
+    )
+    assert allowed_report.ok
+    assert allowed_report.orphan_lines
+    assert not any("orphan" in e.lower() for e in allowed_report.errors)
+    assert any("orphan" in w.lower() for w in allowed_report.warnings)

@@ -205,7 +205,8 @@ def verify_tailored_resume(tailored: TailoredResume, bank: ExperienceBank) -> Ve
                     )
                 )
 
-    # 5. Skills grounding check: every listed skill must exist in canonical skills or tech stacks
+    # 5. Skills grounding check: category keys must match bank verbatim and every skill must exist
+    canonical_skill_categories = list(bank.skills.keys())
     canonical_skill_vocab: set[str] = set()
     for skill_list in bank.skills.values():
         canonical_skill_vocab.update(s.lower() for s in skill_list)
@@ -215,6 +216,29 @@ def verify_tailored_resume(tailored: TailoredResume, bank: ExperienceBank) -> Ve
         canonical_skill_vocab.update(t.lower() for t in proj.tech_stack)
 
     for category, items in tailored.skills.items():
+        if '"' in category or "'" in category:
+            errors.append(
+                VerificationIssue(
+                    severity="error",
+                    field=f"skills.{category}",
+                    message=(
+                        f"Skill category key {category!r} contains literal quote characters; "
+                        f"raw YAML quotes leaked into JSON keys. Use exact canonical keys: "
+                        f"{canonical_skill_categories}."
+                    ),
+                )
+            )
+        elif category not in bank.skills:
+            errors.append(
+                VerificationIssue(
+                    severity="error",
+                    field=f"skills.{category}",
+                    message=(
+                        f"Unknown skill category key {category!r}; must match a canonical key "
+                        f"in profile/experience_bank.yaml verbatim: {canonical_skill_categories}."
+                    ),
+                )
+            )
         for skill in items:
             if skill.lower() not in canonical_skill_vocab:
                 errors.append(
@@ -328,7 +352,12 @@ def build_semantic_diff(tailored: TailoredResume, bank: ExperienceBank) -> list[
     return diffs
 
 
-def verify_pdf_layout(pdf_path: Path, png_out: Path) -> LayoutReport:
+def verify_pdf_layout(
+    pdf_path: Path,
+    png_out: Path,
+    *,
+    allow_orphans: bool = False,
+) -> LayoutReport:
     """Assert exact 1-page PDF, verify ATS-selectable text, compute fill/orphan metrics, and export PNG."""
     if not pdf_path.is_file():
         raise FileNotFoundError(f"PDF does not exist: {pdf_path}")
@@ -400,9 +429,13 @@ def verify_pdf_layout(pdf_path: Path, png_out: Path) -> LayoutReport:
                     orphan_lines.append(curr_text)
 
         if orphan_lines:
-            warnings.append(
+            orphan_msg = (
                 f"Detected {len(orphan_lines)} short orphan wrap line(s): {orphan_lines}"
             )
+            if allow_orphans:
+                warnings.append(orphan_msg)
+            else:
+                errors.append(orphan_msg)
 
         png_out.parent.mkdir(parents=True, exist_ok=True)
         pix = page.get_pixmap(dpi=180)

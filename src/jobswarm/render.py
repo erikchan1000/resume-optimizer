@@ -15,7 +15,7 @@ from jobswarm.verify import verify_pdf_layout
 RESUME_CSS = """
 @page {
   size: letter;
-  margin: 0.48in 0.54in;
+  margin: 0.48in 0.50in;
 }
 * {
   box-sizing: border-box;
@@ -24,8 +24,8 @@ body {
   margin: 0;
   padding: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
-  font-size: 10pt;
-  line-height: 1.36;
+  font-size: 9.6pt;
+  line-height: 1.38;
   color: #111827;
 }
 a {
@@ -100,13 +100,15 @@ ul {
 }
 li {
   margin-bottom: 2.8pt;
+  text-wrap: pretty;
 }
 li:last-child {
   margin-bottom: 0;
 }
 .skills-row {
   margin-bottom: 2pt;
-  font-size: 9pt;
+  font-size: 8.8pt;
+  text-wrap: pretty;
 }
 .skills-label {
   font-weight: 700;
@@ -221,7 +223,13 @@ def render_resume_html(resume: TailoredResume) -> str:
 """
 
 
-def render_resume_pdf(resume: TailoredResume, out_dir: Path, filename: str = "Erik_Chan_Resume.pdf") -> LayoutReport:
+def render_resume_pdf(
+    resume: TailoredResume,
+    out_dir: Path,
+    filename: str = "Erik_Chan_Resume.pdf",
+    *,
+    allow_orphans: bool = False,
+) -> LayoutReport:
     """Render HTML -> headless Chromium PDF -> PyMuPDF 1-page gate + PNG preview."""
     out_dir.mkdir(parents=True, exist_ok=True)
     html_path = out_dir / "resume.html"
@@ -245,7 +253,7 @@ def render_resume_pdf(resume: TailoredResume, out_dir: Path, filename: str = "Er
         finally:
             browser.close()
 
-    return verify_pdf_layout(pdf_path, png_path)
+    return verify_pdf_layout(pdf_path, png_path, allow_orphans=allow_orphans)
 
 
 def render_resume_docx(resume: TailoredResume, out_path: Path) -> Path:

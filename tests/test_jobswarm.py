@@ -249,7 +249,7 @@ def test_truth_verifier_accepts_grounded_and_rejects_fabrications() -> None:
 
 def test_render_pdf_exact_one_page_and_docx(tmp_path: Path) -> None:
     resume = _build_valid_tailored_resume()
-    layout = render_resume_pdf(resume, tmp_path)
+    layout = render_resume_pdf(resume, tmp_path, allow_orphans=True)
     assert layout.ok is True, layout.errors
     assert layout.page_count == 1
     assert layout.extracted_char_count > 1000

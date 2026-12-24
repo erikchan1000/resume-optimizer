@@ -13,8 +13,17 @@ description: >-
 1. **Run serially per host** — NEVER fan out concurrent browser sessions against the same ATS host (different hosts may run concurrently in `workflows/apply_queue.py`, each using its own isolated `.playwright-profiles/<host>/`).
 2. **Zero-Focus Background Execution** — `browser-inspect`, `browser-stage`, and `flow-replay` connect to the Docker headful Chrome (`JOBSWARM_CDP_URL`, Xvfb + noVNC) by default, or launch local headful Chrome parked offscreen when no CDP URL is set. Never use `--headed` GUI windows on macOS unless the user explicitly asks for manual handoff.
 3. **Invisible reCAPTCHA is probed; email OTP codes are auto-retrieved; CAPTCHAs/SMS 2FA fail closed.** `jobswarm/captcha.py` calls the page's own `grecaptcha.enterprise.execute()` and treats an issued token as passable. When an ATS asks for an **email verification/security code** (e.g., Greenhouse 8-char code or Ashby/Workday/Lever email OTP), retrieve it via the Gmail Apps Script OTP bridge (`python3 -m jobswarm wait-for-otp` / MCP `jobswarm_wait_for_otp` / Tier-1 `fill_email_otp`) before marking blocked. Any **displayed** CAPTCHA challenge (image grid), interactive CAPTCHA widget, anti-bot wall, SMS/authenticator 2FA, or OTP timeout/error MUST fail closed: log in `side_questions` and mark the job `blocked`.
-4. **Never guess `null` profile fields.** Check `profile/application_answers.yaml`. If a required field or `{{...}}` flow variable resolves to `null` / missing, log it via `python3 -m jobswarm ask-question <job_id> --category missing_profile --question "..."` and stop.
-5. **Default mode is `stage`:** Fill fields, upload the verified PDF, capture `staged.png`, and STOP before Submit unless the user explicitly passed `--submit` / authorized `auto` mode.
+4. **Never guess `null` profile fields or unprofiled legal disclosures.** Check `profile/application_answers.yaml` and `src/jobswarm/form_rules.py` (`detect_unprofiled_or_legal_blocker`). If a required field or `{{...}}` flow variable resolves to `null` / missing (e.g., `earliest_start_date`, `postal_code`, `passport_country`) or asks about FINRA/OBA, binding arbitration, or government-official relations without explicit profile backing, log it via `python3 -m jobswarm ask-question <job_id> --category missing_profile --question "..."` and stop.
+5. **Form-Field Polarity & EEO Rules (`src/jobswarm/form_rules.py`):**
+   - Check sponsorship/visa/immigration intent *before* generic work authorization / employment eligibility — never invert `requires_sponsorship: false` to `Yes` (`classify_work_auth_question`, `pick_sponsorship_option`).
+   - Keep `<input type="text">` location matchers separate from boolean rules (`classify_text_location_question`, `is_location_text_prompt`) so city/state text inputs never receive `"Yes"`.
+   - Intersect multi-select city/office fields with the job's actual open locations (`select_job_locations`).
+   - Map unprofiled demographic questions strictly to explicit decline options (`Prefer not` / `I don't wish to answer` via `pick_eeo_option("unprofiled", ...)`) — never `"Not listed"`, guessed `"No"`, inferred pronouns, or `"I identify as a non-protected veteran"`.
+6. **Grounded Custom Essays & Verbatim Receipts (`src/jobswarm/essay_drafter.py`):**
+   - Draft open-ended custom answers via grounded LLM generation (`draft_custom_answer`) using PostgreSQL candidate context (`context-show`) + `experience_bank.yaml`, wrapped with `wrap_untrusted`, passing `prior_answers` to avoid duplicate answers across fields, honoring explicit word-count hints, and rejecting internal repo slugs. Fail closed (`EssayDraftError`) on LLM failure — never fall back to generic boilerplate.
+   - Every `receipt.json` MUST record `resume_pdf_sha256` and **verbatim** submitted Q&A `value` strings (never length-only placeholders like `textarea_len`).
+7. **Strict Confirmation Verification (Ashby):** Never mark an Ashby submission `applied` by matching substrings in `document.body.innerText` / JD copy. Require `verify_ashby_confirmation` (dedicated confirmation container/heading, zero active spinner, zero validation errors, and form/submit button gone).
+8. **Default mode is `stage`:** Fill fields, upload the verified PDF, capture `staged.png`, and STOP before Submit unless the user explicitly passed `--submit` / authorized `auto` mode.
 
 ## Procedure
 
@@ -32,7 +41,7 @@ description: >-
    ```bash
    python3 -m jobswarm flow-replay <job_id>
    ```
-   *(If the flow declares `custom_questions`, draft concise grounded answers in `<run_dir>/custom_answers.json` and pass `--custom-answers <run_dir>/custom_answers.json`. Add `--submit` ONLY if explicitly authorized.)*
+   *(If the flow declares `custom_questions`, draft prompt-specific grounded answers via `src/jobswarm/essay_drafter.py` — honoring word-count hints and avoiding duplicates across fields — into `<run_dir>/custom_answers.json` and pass `--custom-answers <run_dir>/custom_answers.json`. Add `--submit` ONLY if explicitly authorized.)*
 3. Inspect the `flow-replay` JSON output:
    - `outcome == "staged"` or `"submitted"` (`ok == true`): View `<run_dir>/staged.png` (or `confirmation.png`) with `read_file` to verify, and finish.
    - `outcome == "missing_variables"`: Call `python3 -m jobswarm ask-question <job_id> --category missing_profile --question "Flow requires missing variables: ..."` and stop.
@@ -51,18 +60,18 @@ description: >-
    - Include `"frame_url"` whenever a field lives inside an iframe (e.g., Greenhouse `grnhse_iframe`).
    - Use `"action": "combobox"` for React-Select / Ashby / Greenhouse ARIA comboboxes.
    - Map resume file input with `{"selector": "...", "action": "file", "value": "<verified_pdf_path>", "frame_url": "..."}`.
-   - Draft concise, external-ready answers for open-ended screening questions grounded in `profile/experience_bank.yaml`, `candidate_context` (`context-show` / `candidate_context_block`, respecting `truth_caveats`), and `tailored_resume.json`:
-     - **Keep answers tight:** 2–4 crisp sentences (~50–110 words) for open-ended text boxes; 1–2 sentences for short fields. Pick only the 1–2 examples most relevant to the specific role and question.
+   - Draft prompt-specific, external-ready answers for open-ended screening questions via `src/jobswarm/essay_drafter.py` (`draft_custom_answer`), grounded in `profile/experience_bank.yaml`, `candidate_context` (`context-show` / `candidate_context_block`, respecting `truth_caveats`), and `tailored_resume.json`:
+     - **Keep answers prompt-specific & tight:** Honor explicit word-count hints (e.g., `200-400 words`); otherwise 2–4 crisp sentences (~55–120 words) for open-ended text boxes and 1–2 sentences for short fields. Pass `prior_answers` so two fields on the same form never receive duplicate boilerplate.
      - **Zero internal jargon:** NEVER include internal repo slugs (`ai-scribe`, `ehr-integration`, `ai-insurance`, `couples-app`), PR/issue numbers, file paths, linter names, or obscure internal counts (LOC counts, raw test counts, file/artboard counts, hours spent).
      - **Use universally legible references & metrics:** Use plain product/company names (e.g., *Chartflow*, *Stackline*, *a solo iOS app*) and easy-to-understand outcomes (e.g., *3-engineer team*, *daily production releases*, *8–10x faster rendering*, *replacing brittle browser automation with direct APIs*).
-   - If any required field maps to `null` or cannot be answered definitively, call `ask-question` and stop.
+   - Enforce `src/jobswarm/form_rules.py` on every sponsorship/auth, location, EEO, and legal-disclosure field; if any required field maps to `null` or cannot be answered definitively, call `ask-question` and stop.
 3. **Stage (or submit if explicitly authorized):**
    ```bash
    python3 -m jobswarm browser-stage <job_id> <run_dir>/fills.json
    ```
    *(Add `--submit --submit-selector "<css>"` ONLY when explicitly authorized.)*
 4. **Verify receipt & Auto-Encode Static Flow:**
-   - View `<run_dir>/staged.png` via `read_file` to confirm every field filled cleanly and the tailored PDF uploaded.
+   - View `<run_dir>/staged.png` via `read_file` to confirm every field filled cleanly and the tailored PDF uploaded. Verify `receipt.json` contains `resume_pdf_sha256` and **verbatim** Q&A `value` strings (never length-only placeholders), and on Ashby confirm `verify_ashby_confirmation` passed before recording `applied`.
    - Compile the verified selectors and `{{identity.*}}` / `{{resume_pdf}}` / `{{custom.*}}` template placeholders into an `AtsFlow` JSON (`schema_version: 1`, ending with `stop_before_submit` / `submit`) and save it:
      ```bash
      python3 -m jobswarm flow-save <run_dir>/flow.json
