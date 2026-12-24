@@ -222,12 +222,16 @@ CREATE TABLE IF NOT EXISTS targeting_filters (
     nice_to_have_keywords jsonb NOT NULL DEFAULT '[]'::jsonb,
     min_triage_score numeric(4,1) NOT NULL DEFAULT 7.0,
     reapply_cooldown_days integer NOT NULL DEFAULT 90,
+    max_applications_per_company integer NOT NULL DEFAULT 3 CHECK (max_applications_per_company >= 1),
     min_host_delay_seconds double precision NOT NULL DEFAULT 1.5,
     submit_default_mode text NOT NULL DEFAULT 'stage',
     source text NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'yaml_seed', 'resume_auto')),
     seed_role_text text,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE targeting_filters
+    ADD COLUMN IF NOT EXISTS max_applications_per_company integer NOT NULL DEFAULT 3;
 
 CREATE INDEX IF NOT EXISTS idx_targeting_filters_active
     ON targeting_filters (is_active, updated_at DESC)

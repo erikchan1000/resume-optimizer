@@ -316,6 +316,15 @@ def cmd_browser_stage(args: argparse.Namespace) -> None:
 
     with JobSwarmDB(repo_root=root) as db:
         policy = load_effective_targeting(db, root)
+        allowed_cap, co_applied, co_cap, co_name = db.check_company_application_cap(args.job_id, policy)
+        if not allowed_cap:
+            _emit(
+                {
+                    "ok": False,
+                    "error": f"Company '{co_name}' already reached max_applications_per_company cap ({co_applied}/{co_cap})",
+                },
+                exit_code=4,
+            )
         bundle = db.get_job_bundle(args.job_id)
         pdf_art = db.latest_artifact(args.job_id, "resume_pdf")
         if pdf_art is None:
@@ -400,6 +409,17 @@ def cmd_flow_replay(args: argparse.Namespace) -> None:
 
     with JobSwarmDB(repo_root=root) as db:
         policy = load_effective_targeting(db, root)
+        allowed_cap, co_applied, co_cap, co_name = db.check_company_application_cap(args.job_id, policy)
+        if not allowed_cap:
+            _emit(
+                {
+                    "ok": False,
+                    "flow_found": False,
+                    "outcome": "error",
+                    "error": f"Company '{co_name}' already reached max_applications_per_company cap ({co_applied}/{co_cap})",
+                },
+                exit_code=4,
+            )
         bundle = db.get_job_bundle(args.job_id)
         found = load_flow(bundle["provider"], bundle["company"], repo_root=root)
         if found is None:
@@ -623,6 +643,9 @@ def cmd_filter_set(args: argparse.Namespace) -> None:
             nice_to_have_keywords=list(payload.get("nice_to_have_keywords", [])),
             min_triage_score=float(payload.get("min_triage_score", fallback.thresholds.min_triage_score)),
             reapply_cooldown_days=int(payload.get("reapply_cooldown_days", fallback.thresholds.reapply_cooldown_days)),
+            max_applications_per_company=int(
+                payload.get("max_applications_per_company", fallback.thresholds.max_applications_per_company)
+            ),
             min_host_delay_seconds=float(payload.get("min_host_delay_seconds", fallback.thresholds.min_host_delay_seconds)),
             submit_default_mode=str(payload.get("submit_default_mode", fallback.submit_policy.default_mode)),
             source=str(payload.get("source", "manual")),

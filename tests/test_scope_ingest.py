@@ -321,6 +321,9 @@ def test_ingest_postings_returns_only_in_scope_job_ids(tmp_path: Path) -> None:
         def has_recent_application(self, company: str, title: str, days: int) -> bool:
             return False
 
+        def count_company_applications(self, company: str) -> int:
+            return 0
+
         def upsert_job_and_application(self, **kwargs: Any) -> tuple[int, int, bool]:
             self.calls.append(kwargs)
             self.next_id += 1
@@ -358,6 +361,80 @@ def test_ingest_postings_returns_only_in_scope_job_ids(tmp_path: Path) -> None:
     assert stats["scoped_out"] == 1
     assert len(stats["in_scope_job_ids"]) == 1
     assert spy.calls[0]["apply_url"] == "https://job-boards.greenhouse.io/stripe/jobs/1"
+
+
+def test_evaluate_scope_enforces_max_applications_per_company() -> None:
+    policy = load_targeting()
+    assert policy.thresholds.max_applications_per_company == 3
+
+    under_cap = evaluate_scope(
+        company="Stripe",
+        title="Senior Software Engineer",
+        location="San Francisco, CA",
+        policy=policy,
+        company_application_count=2,
+    )
+    assert under_cap.allowed is True
+
+    at_cap = evaluate_scope(
+        company="Stripe",
+        title="Senior Software Engineer",
+        location="San Francisco, CA",
+        policy=policy,
+        company_application_count=3,
+    )
+    assert at_cap.allowed is False
+    assert any("max_applications_per_company" in r for r in at_cap.reasons)
+
+
+def test_ingest_postings_scopes_out_companies_at_cap() -> None:
+    class _CapSpyDB:
+        def __init__(self) -> None:
+            self.next_id = 1
+            self.calls: list[dict[str, Any]] = []
+
+        def has_recent_application(self, company: str, title: str, days: int) -> bool:
+            return False
+
+        def count_company_applications(self, company: str) -> int:
+            return 3 if company == "ClickHouse" else 1
+
+        def upsert_job_and_application(self, **kwargs: Any) -> tuple[int, int, bool]:
+            self.calls.append(kwargs)
+            self.next_id += 1
+            return self.next_id, self.next_id + 100, True
+
+    policy = load_targeting()
+    spy = _CapSpyDB()
+    postings = [
+        RawJobPosting(
+            company="ClickHouse",
+            provider="ashby",
+            external_id="ch-4",
+            title="Senior Software Engineer",
+            location="San Francisco, CA",
+            url="https://jobs.ashbyhq.com/clickhouse/ch-4",
+            apply_url="https://jobs.ashbyhq.com/clickhouse/ch-4",
+            jd_text="Build databases.",
+            raw_metadata={},
+        ),
+        RawJobPosting(
+            company="Linear",
+            provider="ashby",
+            external_id="lin-2",
+            title="Senior Software Engineer",
+            location="San Francisco, CA",
+            url="https://jobs.ashbyhq.com/linear/lin-2",
+            apply_url="https://jobs.ashbyhq.com/linear/lin-2",
+            jd_text="Build Linear.",
+            raw_metadata={},
+        ),
+    ]
+    stats = ingest_postings(postings, db=spy, policy=policy)  # type: ignore[arg-type]
+    assert stats["in_scope"] == 1
+    assert stats["scoped_out"] == 1
+    assert spy.calls[0]["scope_allowed"] is False
+    assert spy.calls[1]["scope_allowed"] is True
 
 
 def test_boards_yaml_has_30_verified_boards() -> None:

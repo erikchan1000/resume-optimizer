@@ -67,6 +67,7 @@ def evaluate_scope(
     location: str,
     policy: TargetingPolicy,
     recently_applied: bool = False,
+    company_application_count: int = 0,
 ) -> ScopeVerdict:
     """Evaluate whether a job is in scope before spending LLM or browser budget."""
     reasons: list[str] = []
@@ -78,6 +79,12 @@ def evaluate_scope(
         reasons.append(
             f"Recently applied to {company} / {title} within "
             f"{policy.thresholds.reapply_cooldown_days}-day cooldown"
+        )
+
+    cap = policy.thresholds.max_applications_per_company
+    if company_application_count >= cap:
+        reasons.append(
+            f"Company '{company}' already reached max_applications_per_company cap ({company_application_count}/{cap})"
         )
 
     for blocked in policy.companies.blocklist:

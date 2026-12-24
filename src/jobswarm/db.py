@@ -337,6 +337,39 @@ class JobSwarmDB:
         ).fetchone()
         return row is not None
 
+    def count_company_applications(self, company: str) -> int:
+        row = self.conn.execute(
+            """
+            SELECT COUNT(*) AS cnt
+            FROM applications a
+            JOIN jobs j ON j.id = a.job_id
+            JOIN companies c ON c.id = j.company_id
+            WHERE lower(c.name) = lower(%s)
+              AND a.status IN ('applied', 'interview', 'offer')
+            """,
+            (company.strip(),),
+        ).fetchone()
+        return int(row["cnt"]) if row is not None else 0
+
+    def check_company_application_cap(
+        self, job_id: int, policy: TargetingPolicy
+    ) -> tuple[bool, int, int, str]:
+        row = self.conn.execute(
+            """
+            SELECT c.name AS company
+            FROM jobs j
+            JOIN companies c ON c.id = j.company_id
+            WHERE j.id = %s
+            """,
+            (job_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Unknown job_id={job_id}")
+        company = str(row["company"])
+        applied_count = self.count_company_applications(company)
+        cap = policy.thresholds.max_applications_per_company
+        return applied_count < cap, applied_count, cap, company
+
     def _find_duplicate_in_tx(
         self,
         *,
@@ -754,9 +787,9 @@ class JobSwarmDB:
                     preferred_locations, exclude_locations, allow_remote,
                     company_blocklist, priority_companies,
                     min_triage_score, reapply_cooldown_days,
-                    min_host_delay_seconds,
+                    max_applications_per_company, min_host_delay_seconds,
                     submit_default_mode, source
-                ) VALUES (%s, true, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'yaml_seed')
+                ) VALUES (%s, true, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'yaml_seed')
                 ON CONFLICT (name) DO NOTHING
                 """,
                 (
@@ -770,6 +803,7 @@ class JobSwarmDB:
                     Jsonb(policy.companies.priority),
                     policy.thresholds.min_triage_score,
                     policy.thresholds.reapply_cooldown_days,
+                    policy.thresholds.max_applications_per_company,
                     policy.thresholds.min_host_delay_seconds,
                     policy.submit_policy.default_mode,
                 ),
@@ -784,7 +818,7 @@ class JobSwarmDB:
                    company_blocklist, priority_companies,
                    must_have_keywords, nice_to_have_keywords,
                    min_triage_score, reapply_cooldown_days,
-                   min_host_delay_seconds,
+                   max_applications_per_company, min_host_delay_seconds,
                    submit_default_mode, source, seed_role_text, updated_at
             FROM targeting_filters
             WHERE is_active = true
@@ -797,6 +831,7 @@ class JobSwarmDB:
         return {
             **row,
             "min_triage_score": float(row["min_triage_score"]),
+            "max_applications_per_company": int(row["max_applications_per_company"]),
             "updated_at": _to_iso(row["updated_at"]),
         }
 
@@ -821,6 +856,7 @@ class JobSwarmDB:
             thresholds=ThresholdRules(
                 min_triage_score=float(row["min_triage_score"]),
                 reapply_cooldown_days=int(row["reapply_cooldown_days"]),
+                max_applications_per_company=int(row["max_applications_per_company"]),
                 min_host_delay_seconds=float(row["min_host_delay_seconds"]),
             ),
             submit_policy=SubmitPolicy(default_mode=row["submit_default_mode"]),
@@ -842,6 +878,7 @@ class JobSwarmDB:
         nice_to_have_keywords: list[str] | None = None,
         min_triage_score: float = 7.0,
         reapply_cooldown_days: int = 90,
+        max_applications_per_company: int = 3,
         min_host_delay_seconds: float = 1.5,
         submit_default_mode: str = "stage",
         source: str = "manual",
@@ -861,10 +898,10 @@ class JobSwarmDB:
                     company_blocklist, priority_companies,
                     must_have_keywords, nice_to_have_keywords,
                     min_triage_score, reapply_cooldown_days,
-                    min_host_delay_seconds,
+                    max_applications_per_company, min_host_delay_seconds,
                     submit_default_mode, source, seed_role_text, updated_at
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()
                 )
                 ON CONFLICT (name) DO UPDATE SET
                     is_active = EXCLUDED.is_active,
@@ -879,6 +916,7 @@ class JobSwarmDB:
                     nice_to_have_keywords = EXCLUDED.nice_to_have_keywords,
                     min_triage_score = EXCLUDED.min_triage_score,
                     reapply_cooldown_days = EXCLUDED.reapply_cooldown_days,
+                    max_applications_per_company = EXCLUDED.max_applications_per_company,
                     min_host_delay_seconds = EXCLUDED.min_host_delay_seconds,
                     submit_default_mode = EXCLUDED.submit_default_mode,
                     source = EXCLUDED.source,
@@ -889,7 +927,7 @@ class JobSwarmDB:
                           company_blocklist, priority_companies,
                           must_have_keywords, nice_to_have_keywords,
                           min_triage_score, reapply_cooldown_days,
-                          min_host_delay_seconds,
+                          max_applications_per_company, min_host_delay_seconds,
                           submit_default_mode, source, seed_role_text, updated_at
                 """,
                 (
@@ -906,6 +944,7 @@ class JobSwarmDB:
                     Jsonb(nice_to_have_keywords or []),
                     min_triage_score,
                     reapply_cooldown_days,
+                    max_applications_per_company,
                     min_host_delay_seconds,
                     submit_default_mode,
                     source,
@@ -916,6 +955,7 @@ class JobSwarmDB:
             return {
                 **row,
                 "min_triage_score": float(row["min_triage_score"]),
+                "max_applications_per_company": int(row["max_applications_per_company"]),
                 "updated_at": _to_iso(row["updated_at"]),
             }
 
@@ -963,12 +1003,14 @@ class JobSwarmDB:
                 recently_applied = self.has_recent_application(
                     company, title, policy.thresholds.reapply_cooldown_days
                 )
+                company_app_count = self.count_company_applications(company)
                 verdict = evaluate_scope(
                     company=company,
                     title=title,
                     location=location,
                     policy=policy,
                     recently_applied=recently_applied,
+                    company_application_count=company_app_count,
                 )
 
                 if verdict.allowed:

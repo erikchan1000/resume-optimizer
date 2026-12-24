@@ -566,12 +566,14 @@ def ingest_postings(
         recent = db.has_recent_application(
             p.company, p.title, policy.thresholds.reapply_cooldown_days
         )
+        company_app_count = db.count_company_applications(p.company)
         verdict = evaluate_scope(
             company=p.company,
             title=p.title,
             location=p.location,
             policy=policy,
             recently_applied=recent,
+            company_application_count=company_app_count,
         )
         job_id, _, created = db.upsert_job_and_application(
             company=p.company,

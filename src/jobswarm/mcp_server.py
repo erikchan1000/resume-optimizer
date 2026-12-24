@@ -264,6 +264,7 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
                 "nice_to_have_keywords": {"type": "array", "items": {"type": "string"}},
                 "min_triage_score": {"type": "number", "minimum": 0.0, "maximum": 10.0},
                 "reapply_cooldown_days": {"type": "integer", "minimum": 0},
+                "max_applications_per_company": {"type": "integer", "minimum": 1},
                 "min_host_delay_seconds": {"type": "number", "minimum": 0.0},
                 "submit_default_mode": {"type": "string", "enum": ["dry-run", "stage", "auto"]},
                 "source": {"type": "string", "default": "manual"},
@@ -510,6 +511,7 @@ def _build_validators() -> dict[str, Any]:
         nice_to_have_keywords: list[str] | None = None
         min_triage_score: float | None = Field(default=None, ge=0.0, le=10.0)
         reapply_cooldown_days: int | None = Field(default=None, ge=0)
+        max_applications_per_company: int | None = Field(default=None, ge=1)
         min_host_delay_seconds: float | None = Field(default=None, ge=0.0)
         submit_default_mode: Literal["dry-run", "stage", "auto"] | None = None
         source: str = Field(default="manual", min_length=1)
@@ -937,6 +939,11 @@ class JobSwarmMCPServer:
                     args.reapply_cooldown_days
                     if args.reapply_cooldown_days is not None
                     else fallback.thresholds.reapply_cooldown_days
+                ),
+                max_applications_per_company=(
+                    args.max_applications_per_company
+                    if args.max_applications_per_company is not None
+                    else fallback.thresholds.max_applications_per_company
                 ),
                 min_host_delay_seconds=(
                     args.min_host_delay_seconds
