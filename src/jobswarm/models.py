@@ -72,6 +72,7 @@ class IdentityAnswers(StrictModel):
     state: str
     state_code: str
     country: str
+    passport_country: str | None = None
     postal_code: str | None = None
     linkedin: str
     github: str

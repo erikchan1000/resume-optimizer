@@ -14,6 +14,7 @@ identity:
   state: California
   state_code: CA
   country: United States
+  passport_country: United States
   postal_code: null
   linkedin: https://www.linkedin.com/in/ErikChan01
   github: https://github.com/erikchan1000

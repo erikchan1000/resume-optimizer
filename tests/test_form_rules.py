@@ -541,3 +541,12 @@ def test_configured_legal_disclosures_unblock_non_compete_and_arbitration() -> N
         )
         is not None
     )
+    answers_with_passport = {
+        **answers,
+        "identity": {"postal_code": None, "passport_country": "United States"},
+    }
+    assert detect_unprofiled_or_legal_blocker("Passport Country*", True, answers) is not None
+    assert (
+        detect_unprofiled_or_legal_blocker("Passport Country*", True, answers_with_passport)
+        is None
+    )
