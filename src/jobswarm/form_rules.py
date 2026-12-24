@@ -281,6 +281,11 @@ _DECLINE_PHRASE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_HISTORY_DATE_PART_RE = re.compile(
+    r"^\s*(?:start|end)\s+date\s+(?:month|year)\s*$",
+    re.IGNORECASE,
+)
+
 _START_DATE_RE = re.compile(
     r"(?:"
     r"\bearliest\s+start\s+date\b"
@@ -805,7 +810,11 @@ def detect_unprofiled_or_legal_blocker(
         if not has_citizenship:
             return "missing_profile_field: passport_country / citizenship is not configured in profile/application_answers.yaml"
 
-    if classify_work_auth_question(text) == "other" and _START_DATE_RE.search(text) is not None:
+    if (
+        classify_work_auth_question(text) == "other"
+        and _HISTORY_DATE_PART_RE.match(text) is None
+        and _START_DATE_RE.search(text) is not None
+    ):
         if _lookup_nonempty(answers, "employment", "earliest_start_date") is None:
             return "missing_profile_field: earliest_start_date is null in profile/application_answers.yaml"
 

@@ -485,3 +485,13 @@ class TestVerifyAshbyConfirmation:
         )
         assert ok is False
         assert "no dedicated confirmation" in reason.lower()
+
+
+def test_history_start_date_year_and_month_not_blocked() -> None:
+    answers = {
+        "identity": {"postal_code": None},
+        "employment": {"earliest_start_date": None},
+    }
+    assert detect_unprofiled_or_legal_blocker("Start date year", False, answers) is None
+    assert detect_unprofiled_or_legal_blocker("Start date month", False, answers) is None
+    assert detect_unprofiled_or_legal_blocker("End date year", False, answers) is None
