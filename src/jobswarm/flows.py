@@ -320,6 +320,23 @@ def preflight_resolve_flow(
     return resolved_values, missing, needs_custom
 
 
+def _resolve_selector_in_frame(
+    target: Frame | Page,
+    step: FlowStep,
+    *,
+    wait_state: Literal["attached", "visible"] = "visible",
+) -> str:
+    candidates = [s for s in [step.selector, *step.fallback_selectors] if s]
+    last_err: Exception | None = None
+    for sel in candidates:
+        try:
+            target.locator(sel).first.wait_for(state=wait_state, timeout=step.timeout_ms)
+            return sel
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"All selectors failed in target frame ({candidates}): {last_err}")
+
+
 def _resolve_frame_and_selector(
     page: Page,
     frame_hint: str | None,
