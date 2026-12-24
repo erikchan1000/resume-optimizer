@@ -38,6 +38,7 @@ EXPECTED_TOOLS = {
     "jobswarm_get_candidate_context",
     "jobswarm_answer_context_prompt",
     "jobswarm_onboarding_next",
+    "jobswarm_set_application_answers",
     "jobswarm_add_achievement",
     "jobswarm_prepare_swarm_run",
     "jobswarm_otp_ping",
@@ -519,3 +520,104 @@ def test_mcp_otp_ping_and_wait_for_otp(
     )
     assert bad_err is True
     assert "ValidationError" in bad_payload["error"]
+
+
+def test_onboarding_includes_sponsorship_passport_non_compete_and_arbitration(
+    pg_db: JobSwarmDB,
+    tmp_path: Path,
+) -> None:
+    import shutil
+    import yaml
+
+    # Copy profile/ to an isolated tmp repo so we never mutate the real profile files.
+    shutil.copytree(REPO_ROOT / "profile", tmp_path / "profile")
+    answers_path = tmp_path / "profile" / "application_answers.yaml"
+    raw = yaml.safe_load(answers_path.read_text(encoding="utf-8"))
+    raw["work_authorization"]["requires_sponsorship"] = None
+    raw["identity"]["passport_country"] = None
+    raw["legal"]["non_compete"] = None
+    raw["legal"]["arbitration_agreement"] = None
+    answers_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+
+    pg_db.seed_candidate_context_from_yaml(tmp_path / "profile" / "candidate_context.yaml")
+    server = JobSwarmMCPServer(repo_root=tmp_path, dsn=DEFAULT_TEST_DATABASE_URL)
+
+    # 1. onboarding_next reports done=False and surfaces missing sponsorship/passport/legal fields
+    step, is_err = _call_tool(server, "jobswarm_onboarding_next", {"batch_size": 1})
+    assert is_err is False
+    assert step["ok"] is True
+    assert step["done"] is False
+    assert step["application_answers_complete"] is False
+    missing_fields = {item["field"] for item in step["missing_application_answers"]}
+    assert missing_fields == {
+        "work_authorization.requires_sponsorship",
+        "identity.passport_country",
+        "legal.non_compete",
+        "legal.arbitration_agreement",
+    }
+    assert "sponsorship" in step["instruction"].lower()
+    assert "non-compete" in step["instruction"].lower()
+
+    # 2. Optional legal fields (finra_oba, government_official) surfaced only when include_optional_legal=True
+    step_opt, is_err = _call_tool(
+        server,
+        "jobswarm_onboarding_next",
+        {"batch_size": 1, "include_optional_legal": True},
+    )
+    assert is_err is False
+    opt_fields = {item["field"] for item in step_opt["missing_application_answers"]}
+    assert {"legal.finra_oba", "legal.government_official"} <= opt_fields
+
+    # 3. jobswarm_set_application_answers validates and persists updates atomically
+    saved, is_err = _call_tool(
+        server,
+        "jobswarm_set_application_answers",
+        {
+            "updates": {
+                "work_authorization.requires_sponsorship": False,
+                "identity.passport_country": "United States",
+                "legal.non_compete": False,
+                "legal.arbitration_agreement": True,
+            }
+        },
+    )
+    assert is_err is False
+    assert saved["ok"] is True
+    assert saved["application_answers_complete"] is True
+    assert saved["missing_application_answers"] == []
+    assert saved["application_answers"]["work_authorization"]["requires_sponsorship"] is False
+    assert saved["application_answers"]["identity"]["passport_country"] == "United States"
+    assert saved["application_answers"]["legal"]["non_compete"] is False
+    assert saved["application_answers"]["legal"]["arbitration_agreement"] is True
+
+    # 4. onboarding_next now reports done=True
+    step_done, is_err = _call_tool(server, "jobswarm_onboarding_next", {"batch_size": 1})
+    assert is_err is False
+    assert step_done["done"] is True
+    assert step_done["application_answers_complete"] is True
+    assert step_done["missing_application_answers"] == []
+
+    # 5. Invalid key rejected strictly
+    bad_save, bad_err = _call_tool(
+        server,
+        "jobswarm_set_application_answers",
+        {"updates": {"legal.not_a_real_field": True}},
+    )
+    assert bad_err is True
+    assert "ValidationError" in bad_save["error"]
+
+    # 6. onboard_profile prompt includes sponsorship, non-compete, arbitration, and passport country
+    prompt_resp = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 999,
+            "method": "prompts/get",
+            "params": {"name": "onboard_profile", "arguments": {}},
+        }
+    )
+    assert prompt_resp is not None
+    prompt_text = prompt_resp["result"]["messages"][0]["content"]["text"].lower()
+    assert "sponsorship" in prompt_text
+    assert "non-compete" in prompt_text
+    assert "arbitration" in prompt_text
+    assert "jobswarm_set_application_answers" in prompt_text

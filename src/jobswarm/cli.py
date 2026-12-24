@@ -19,11 +19,14 @@ from jobswarm.models import BoardEntry, TailoredResume
 from jobswarm.otp import ping_otp_bridge, wait_for_otp
 from jobswarm.profile import (
     find_unset_answer_fields,
+    get_missing_onboarding_answers,
     load_application_answers,
     load_boards,
     load_effective_targeting,
     load_experience_bank,
     load_targeting,
+    parse_answer_scalar,
+    update_application_answers,
 )
 from jobswarm.render import render_resume_docx, render_resume_pdf
 from jobswarm.verify import build_semantic_diff, verify_tailored_resume
@@ -60,6 +63,7 @@ def cmd_init(_: argparse.Namespace) -> None:
             "targeting_seeded": targeting_seeded,
             "candidate_context_seeded": context_seeded,
             "unset_application_answers": find_unset_answer_fields(answers),
+            "missing_onboarding_answers": get_missing_onboarding_answers(answers),
             "db": summary,
         }
     )
@@ -71,14 +75,45 @@ def cmd_profile_check(_: argparse.Namespace) -> None:
     answers = load_application_answers(root)
     policy = load_targeting(root)
     unset = find_unset_answer_fields(answers)
+    missing_onboarding = get_missing_onboarding_answers(answers)
     _emit(
         {
             "ok": True,
             "candidate": bank.contact.name,
             "experience_bullet_ids": [b.id for e in bank.experience for b in e.bullets],
             "project_bullet_ids": [b.id for p in bank.projects for b in p.bullets],
+            "work_authorization": answers.work_authorization.model_dump(),
+            "legal": answers.legal.model_dump(),
+            "passport_country": answers.identity.passport_country,
             "unset_application_answers": unset,
+            "missing_onboarding_answers": missing_onboarding,
             "default_submit_mode": policy.submit_policy.default_mode,
+        }
+    )
+
+
+def cmd_profile_set(args: argparse.Namespace) -> None:
+    root = get_repo_root()
+    updates: dict[str, Any] = {}
+    if args.json:
+        raw_arg = args.json.strip()
+        parsed = json.loads(raw_arg) if raw_arg.startswith("{") else json.loads(Path(raw_arg).read_text(encoding="utf-8"))
+        if not isinstance(parsed, dict):
+            raise ValueError("--json payload must be a JSON object")
+        updates.update(parsed)
+    for item in args.field or []:
+        if "=" not in item:
+            raise ValueError(f"--field must be formatted as section.key=value, got {item!r}")
+        key, raw_val = item.split("=", 1)
+        updates[key.strip()] = parse_answer_scalar(raw_val)
+
+    saved = update_application_answers(updates, repo_root=root)
+    _emit(
+        {
+            "ok": True,
+            "application_answers": saved.model_dump(),
+            "unset_application_answers": find_unset_answer_fields(saved),
+            "missing_onboarding_answers": get_missing_onboarding_answers(saved),
         }
     )
 
@@ -795,6 +830,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("init", help="Initialize dual-graph SQLite DB and validate profile files").set_defaults(func=cmd_init)
     sub.add_parser("profile-check", help="Validate profile YAML and list unset answer fields").set_defaults(func=cmd_profile_check)
+
+    ps = sub.add_parser(
+        "profile-set",
+        help="Validate and save onboarding answers (work_authorization, sponsorship, passport_country, legal) to profile/application_answers.yaml",
+    )
+    ps.add_argument(
+        "--field",
+        action="append",
+        default=None,
+        help="Dotted assignment section.key=value (repeatable, e.g. --field work_authorization.requires_sponsorship=false --field legal.non_compete=false)",
+    )
+    ps.add_argument("--json", default=None, help="JSON object string or path to JSON file of answer updates")
+    ps.set_defaults(func=cmd_profile_set)
 
     d = sub.add_parser("discover", help="Fetch jobs from ATS boards and apply Scope Gate")
     d.add_argument("--company", help="Filter boards.yaml by company, or name ad-hoc company")

@@ -309,9 +309,10 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
     {
         "name": "jobswarm_onboarding_next",
         "description": (
-            "Interactive LLM-session onboarding stepper: returns onboarding progress and the next "
-            "unanswered Personal Discovery prompt(s) with rubric guidance and verified achievement evidence hints "
-            "so the chat agent can interview the user directly and save answers via jobswarm_answer_context_prompt."
+            "Interactive LLM-session onboarding stepper: returns onboarding progress, any missing "
+            "ATS eligibility/legal defaults (work authorization, sponsorship, passport country, "
+            "non-compete, arbitration agreement), and the next unanswered Personal Discovery prompt(s) "
+            "with rubric guidance and verified achievement evidence hints."
         ),
         "inputSchema": _obj_schema(
             {
@@ -326,7 +327,34 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Optional category filter (Positioning, Technical depth, Leadership & collaboration, Goals & fit).",
                 },
+                "include_optional_legal": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Also surface optional legal disclosure prompts (FINRA/OBA, government official) when unset.",
+                },
             }
+        ),
+    },
+    {
+        "name": "jobswarm_set_application_answers",
+        "description": (
+            "Validate and atomically save candidate ATS form defaults (work_authorization.authorized_in_us, "
+            "work_authorization.requires_sponsorship, work_authorization.willing_to_relocate, "
+            "identity.passport_country, legal.non_compete, legal.arbitration_agreement, etc.) "
+            "into profile/application_answers.yaml."
+        ),
+        "inputSchema": _obj_schema(
+            {
+                "updates": {
+                    "type": "object",
+                    "description": (
+                        "Mapping of dotted 'section.field' keys (e.g. {'work_authorization.requires_sponsorship': false, "
+                        "'legal.non_compete': false, 'legal.arbitration_agreement': true, 'identity.passport_country': 'United States'}) "
+                        "or nested section dicts."
+                    ),
+                },
+            },
+            required=["updates"],
         ),
     },
     {
@@ -588,6 +616,10 @@ def _build_validators() -> dict[str, Any]:
     class OnboardingNextArgs(StrictArgs):
         batch_size: int = Field(default=1, ge=1, le=12)
         category: str | None = None
+        include_optional_legal: bool = False
+
+    class SetApplicationAnswersArgs(StrictArgs):
+        updates: dict[str, Any] = Field(min_length=1)
 
     class AddAchievementArgs(StrictArgs):
         slug: str = Field(min_length=1)
@@ -636,6 +668,7 @@ def _build_validators() -> dict[str, Any]:
         "jobswarm_get_candidate_context": EmptyArgs,
         "jobswarm_answer_context_prompt": AnswerContextPromptArgs,
         "jobswarm_onboarding_next": OnboardingNextArgs,
+        "jobswarm_set_application_answers": SetApplicationAnswersArgs,
         "jobswarm_add_achievement": AddAchievementArgs,
         "jobswarm_prepare_swarm_run": PrepareSwarmRunArgs,
         "jobswarm_otp_ping": EmptyArgs,
@@ -680,6 +713,7 @@ class JobSwarmMCPServer:
     def _tool_status(self, _args: Any) -> tuple[dict[str, Any], bool]:
         from jobswarm.profile import (
             find_unset_answer_fields,
+            get_missing_onboarding_answers,
             load_application_answers,
             load_effective_targeting,
         )
@@ -687,6 +721,7 @@ class JobSwarmMCPServer:
         root = self._get_repo_root()
         answers = load_application_answers(root)
         unset_answers = find_unset_answer_fields(answers)
+        missing_onboarding_answers = get_missing_onboarding_answers(answers)
         with self._open_db(root) as db:
             policy = load_effective_targeting(db, root)
             summary = db.status_summary()
@@ -709,6 +744,8 @@ class JobSwarmMCPServer:
                     "completion_pct": completion_pct,
                     "achievements_count": len(achievements),
                     "unset_application_answers": unset_answers,
+                    "missing_onboarding_answers": missing_onboarding_answers,
+                    "application_answers_complete": len(missing_onboarding_answers) == 0,
                 },
             },
             False,
@@ -1090,6 +1127,7 @@ class JobSwarmMCPServer:
     def _tool_prepare_swarm_run(self, args: Any) -> tuple[dict[str, Any], bool]:
         from jobswarm.profile import (
             find_unset_answer_fields,
+            get_missing_onboarding_answers,
             load_application_answers,
             load_effective_targeting,
         )
@@ -1097,6 +1135,7 @@ class JobSwarmMCPServer:
         root = self._get_repo_root()
         answers = load_application_answers(root)
         unset_answers = find_unset_answer_fields(answers)
+        missing_onboarding_answers = get_missing_onboarding_answers(answers)
 
         with self._open_db(root) as db:
             policy = load_effective_targeting(db, root)
@@ -1176,7 +1215,14 @@ class JobSwarmMCPServer:
             )
 
         if args.stage in ("apply", "full"):
-            if unset_answers:
+            if missing_onboarding_answers:
+                missing_fields = [m["field"] for m in missing_onboarding_answers]
+                warnings.append(
+                    f"Core ATS onboarding fields are unset ({', '.join(missing_fields)}); "
+                    "confirm work authorization, sponsorship, passport country, non-compete, and arbitration defaults "
+                    "via jobswarm_set_application_answers before live apply."
+                )
+            elif unset_answers:
                 warnings.append(
                     f"application_answers.yaml has null fields ({', '.join(unset_answers)}); "
                     "forms requiring them will pause cleanly via ask-question."
@@ -1286,6 +1332,8 @@ class JobSwarmMCPServer:
                     "answered_prompts": answered_prompts,
                     "total_prompts": total_prompts,
                     "unset_application_answers": unset_answers,
+                    "missing_onboarding_answers": missing_onboarding_answers,
+                    "application_answers_complete": len(missing_onboarding_answers) == 0,
                 },
                 "open_blockers_count": len(open_questions),
                 "open_blockers": open_questions[:10],
@@ -1297,7 +1345,14 @@ class JobSwarmMCPServer:
         )
 
     def _tool_onboarding_next(self, args: Any) -> tuple[dict[str, Any], bool]:
+        from jobswarm.profile import get_missing_onboarding_answers, load_application_answers
+
         root = self._get_repo_root()
+        answers = load_application_answers(root)
+        missing_app_answers = get_missing_onboarding_answers(
+            answers,
+            include_optional=bool(args.include_optional_legal),
+        )
         with self._open_db(root) as db:
             prompts = db.list_context_prompts()
             if not prompts:
@@ -1311,21 +1366,63 @@ class JobSwarmMCPServer:
             cat_l = args.category.strip().lower()
             unanswered = [p for p in unanswered if str(p.get("category") or "").strip().lower() == cat_l]
         batch = unanswered[: args.batch_size]
+        app_answers_complete = len(missing_app_answers) == 0
+        done = len(unanswered) == 0 and app_answers_complete
+        if done:
+            instruction = (
+                "All ATS eligibility/legal defaults (work authorization, sponsorship, passport country, "
+                "non-compete, arbitration) and personal discovery prompts are answered."
+            )
+        elif not app_answers_complete and not batch:
+            instruction = (
+                "Ask the user for the unset ATS eligibility/legal fields in missing_application_answers "
+                "(work authorization, sponsorship, passport country, non-compete, arbitration agreement) "
+                "and persist them via jobswarm_set_application_answers."
+            )
+        elif not app_answers_complete:
+            instruction = (
+                "Confirm the unset ATS eligibility/legal fields in missing_application_answers via "
+                "jobswarm_set_application_answers AND ask the discovery question(s) in next_batch "
+                "(persisting each reply with jobswarm_answer_context_prompt)."
+            )
+        else:
+            instruction = (
+                "Ask the user the question(s) in next_batch using evidence_hints as memory joggers, "
+                "then persist each reply with jobswarm_answer_context_prompt."
+            )
         return (
             {
                 "ok": True,
-                "done": len(unanswered) == 0,
+                "done": done,
                 "answered_count": len(answered),
                 "total_prompts": len(prompts),
                 "remaining_count": len(unanswered),
+                "application_answers_complete": app_answers_complete,
+                "missing_application_answers": missing_app_answers,
                 "next_prompt": batch[0] if batch else None,
                 "next_batch": batch,
-                "instruction": (
-                    "All personal discovery prompts are answered."
-                    if not batch
-                    else "Ask the user the question(s) in next_batch using evidence_hints as memory joggers, "
-                    "then persist each reply with jobswarm_answer_context_prompt."
-                ),
+                "instruction": instruction,
+            },
+            False,
+        )
+
+    def _tool_set_application_answers(self, args: Any) -> tuple[dict[str, Any], bool]:
+        from jobswarm.profile import (
+            find_unset_answer_fields,
+            get_missing_onboarding_answers,
+            update_application_answers,
+        )
+
+        root = self._get_repo_root()
+        saved = update_application_answers(args.updates, repo_root=root)
+        missing_app_answers = get_missing_onboarding_answers(saved)
+        return (
+            {
+                "ok": True,
+                "application_answers": saved.model_dump(),
+                "unset_application_answers": find_unset_answer_fields(saved),
+                "missing_application_answers": missing_app_answers,
+                "application_answers_complete": len(missing_app_answers) == 0,
             },
             False,
         )
@@ -1405,6 +1502,7 @@ class JobSwarmMCPServer:
             "jobswarm_get_candidate_context": self._tool_get_candidate_context,
             "jobswarm_answer_context_prompt": self._tool_answer_context_prompt,
             "jobswarm_onboarding_next": self._tool_onboarding_next,
+            "jobswarm_set_application_answers": self._tool_set_application_answers,
             "jobswarm_add_achievement": self._tool_add_achievement,
             "jobswarm_prepare_swarm_run": self._tool_prepare_swarm_run,
             "jobswarm_otp_ping": self._tool_otp_ping,
@@ -1467,21 +1565,22 @@ class JobSwarmMCPServer:
             board_url = str(arguments.get("board_url") or "").strip()
             seed_role = str(arguments.get("seed_role_text") or "").strip()
             lines = [
-                "Run an interactive Personal Discovery onboarding interview and calibrate JobSwarm:",
-                "1. Call `jobswarm_onboarding_next` (batch_size=1 or 3) to fetch the next unanswered discovery prompt(s) with evidence_hints.",
-                "2. Present the question concisely to the user (offering the factual evidence hints as memory joggers), wait for their reply, and persist each answer with `jobswarm_answer_context_prompt`. If they mention new projects/stories, record them with `jobswarm_add_achievement`. Repeat until `done: true` or the user pauses.",
+                "Run an interactive candidate onboarding interview and calibrate JobSwarm:",
+                "1. Call `jobswarm_onboarding_next` (batch_size=1 or 3) to inspect both `missing_application_answers` (work authorization, visa sponsorship, relocation, passport country, non-compete, arbitration agreement) and the next unanswered Personal Discovery prompt(s).",
+                "2. If `missing_application_answers` is non-empty, ask the user explicitly for their work-authorization/sponsorship status, passport country, non-compete disclosure, and candidate arbitration agreement preference (never guess!), then persist them via `jobswarm_set_application_answers`.",
+                "3. Present each unanswered discovery question concisely to the user (offering the factual evidence hints as memory joggers), wait for their reply, and persist each answer with `jobswarm_answer_context_prompt`. If they mention new projects/stories, record them with `jobswarm_add_achievement`. Repeat until `done: true` or the user pauses.",
                 (
-                    f"3. Call `jobswarm_distill_filters` with seed_role_text={seed_role!r} and save=true."
+                    f"4. Call `jobswarm_distill_filters` with seed_role_text={seed_role!r} and save=true."
                     if seed_role
-                    else "3. Call `jobswarm_distill_filters` with save=true to distill Senior-only targeting filters from experience_bank.yaml."
+                    else "4. Call `jobswarm_distill_filters` with save=true to distill Senior-only targeting filters from experience_bank.yaml."
                 ),
             ]
             if board_url:
-                lines.append(f"4. Call `jobswarm_add_board` with board_url={board_url!r}, then `jobswarm_discover`.")
+                lines.append(f"5. Call `jobswarm_add_board` with board_url={board_url!r}, then `jobswarm_discover`.")
             else:
-                lines.append("4. Call `jobswarm_rescope` to re-evaluate discovered jobs against the updated filters.")
+                lines.append("5. Call `jobswarm_rescope` to re-evaluate discovered jobs against the updated filters.")
             return {
-                "description": "Onboard candidate discovery prompts, distill targeting filters, and add ATS boards.",
+                "description": "Onboard work-auth/sponsorship/legal defaults, personal discovery prompts, targeting filters, and ATS boards.",
                 "messages": [{"role": "user", "content": {"type": "text", "text": "\n".join(lines)}}],
             }
 

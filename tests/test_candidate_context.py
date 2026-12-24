@@ -240,3 +240,62 @@ def test_candidate_context_seed_answer_upsert_and_render(pg_db: JobSwarmDB) -> N
 
     assert pg_db.delete_achievement(int(custom["id"])) is True
     assert len(pg_db.list_achievements()) == 8
+
+
+def test_profile_onboarding_helpers_and_atomic_updates(tmp_path: Path) -> None:
+    import shutil
+    from pydantic import ValidationError
+    from jobswarm.profile import (
+        get_missing_onboarding_answers,
+        load_application_answers,
+        parse_answer_scalar,
+        update_application_answers,
+    )
+
+    shutil.copytree(REPO_ROOT / "profile", tmp_path / "profile")
+
+    assert parse_answer_scalar("true") is True
+    assert parse_answer_scalar("False") is False
+    assert parse_answer_scalar("null") is None
+    assert parse_answer_scalar("200000") == 200000
+    assert parse_answer_scalar("United States") == "United States"
+
+    # Default repo profile has all 6 required onboarding fields set
+    loaded = load_application_answers(tmp_path)
+    assert get_missing_onboarding_answers(loaded) == []
+
+    # Nulling sponsorship + non_compete surfaces them immediately
+    cleared = update_application_answers(
+        {
+            "work_authorization.requires_sponsorship": None,
+            "legal": {"non_compete": None, "arbitration_agreement": None},
+        },
+        repo_root=tmp_path,
+    )
+    missing = {m["field"] for m in get_missing_onboarding_answers(cleared)}
+    assert missing == {
+        "work_authorization.requires_sponsorship",
+        "legal.non_compete",
+        "legal.arbitration_agreement",
+    }
+
+    # Restoring via dotted keys passes strict validation and persists cleanly
+    restored = update_application_answers(
+        {
+            "work_authorization.requires_sponsorship": False,
+            "legal.non_compete": False,
+            "legal.arbitration_agreement": True,
+        },
+        repo_root=tmp_path,
+    )
+    assert get_missing_onboarding_answers(restored) == []
+    reloaded = load_application_answers(tmp_path)
+    assert reloaded.work_authorization.requires_sponsorship is False
+    assert reloaded.legal.non_compete is False
+    assert reloaded.legal.arbitration_agreement is True
+
+    # Invalid section or unknown field fails closed loudly
+    with pytest.raises(ValueError, match="Unknown application_answers section"):
+        update_application_answers({"bogus.field": True}, repo_root=tmp_path)
+    with pytest.raises(ValidationError):
+        update_application_answers({"legal.unknown_flag": True}, repo_root=tmp_path)
