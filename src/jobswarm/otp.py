@@ -187,7 +187,7 @@ def wait_for_otp(
 
     started = time.monotonic()
     local_seen: list[str] = []
-    request_timeout_s = min(15.0, max(1.0, timeout_s))
+    request_timeout_s = min(30.0, max(1.0, timeout_s))
 
     cm = (
         contextlib.nullcontext(client)

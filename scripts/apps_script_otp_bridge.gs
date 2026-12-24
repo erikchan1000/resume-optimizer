@@ -11,8 +11,10 @@
  */
 
 const OTP_LABEL = 'jobswarm-otp';
-const LOOKBACK_WINDOW = '15m';
-const CLOCK_SKEW_MS = 5000;
+const LOOKBACK_WINDOW = '2d';
+const MAX_THREADS = 50;
+const CLOCK_SKEW_MS = 30000;
+const FALLBACK_QUERY = 'in:anywhere -in:trash newer_than:1d ("security code" OR "verification code" OR "one-time code" OR "confirmation code") (greenhouse OR ashby OR lever OR workday OR application)';
 
 const WORD_STOPLIST = new Set([
   'field', 'below', 'above', 'email', 'apply', 'enter', 'paste', 'click',
@@ -61,15 +63,35 @@ function isPlausibleCode(candidate) {
   return false;
 }
 
-function extractCode(subject, body) {
-  var subj = String(subject || '');
-  var text = String(body || '').replace(/\r\n/g, '\n');
+function cleanText(raw) {
+  return String(raw || '')
+    .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/\r\n/g, '\n');
+}
+
+function stripHtmlToText(html) {
+  return cleanText(
+    String(html || '')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|tr|li|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+  );
+}
+
+function extractCode(subject, body, htmlBody) {
+  var subj = cleanText(subject);
+  var text = cleanText(body);
+  if (!text.trim() && htmlBody) {
+    text = stripHtmlToText(htmlBody);
+  }
 
   // 1. Explicit inline pattern in subject or body: "security code is: Ab12Cd34" / "verification code: 482910"
   var inlinePatterns = [
-    /(?:security|verification|confirmation|access|one-time)\s*(?:code|pin|passcode)\s*(?:is\s*[:\-]?|[:\-])\s*([A-Za-z0-9]{4,12})\b/i,
-    /\b([0-9]{6})\s+is\s+your\s+(?:security|verification|confirmation|access|one-time)\s*(?:code|pin|passcode)\b/i,
-    /\bcode\s*[:\-]\s*([A-Za-z0-9]{6,10})\b/i,
+    /(?:security|verification|confirmation|access|one-time)\s*(?:code|pin|passcode)\s*(?:is\s*[:\-]?|[:\-])\s*[*_`"'<>]*([A-Za-z0-9]{4,12})[*_`"'<>]*\b/i,
+    /\b([0-9]{6,8})\s+is\s+your\s+(?:security|verification|confirmation|access|one-time)\s*(?:code|pin|passcode)\b/i,
+    /\bcode\s*[:\-]\s*[*_`"'<>]*([A-Za-z0-9]{6,10})[*_`"'<>]*\b/i,
   ];
   var combined = subj + '\n' + text;
   for (var i = 0; i < inlinePatterns.length; i++) {
@@ -79,13 +101,13 @@ function extractCode(subject, body) {
     }
   }
 
-  // 2. Standalone code line following a code prompt (e.g. Greenhouse's "...security code field on your application:\n\nAb12Cd34")
+  // 2. Standalone code line following a code prompt (e.g. Greenhouse's "...security code field on your application:\n\n93647681")
   var promptIdx = text.search(/(?:security|verification|confirmation|one-time)\s*(?:code|pin|passcode)|paste\s+this\s+code|enter\s+(?:the\s+)?code/i);
   if (promptIdx !== -1) {
-    var afterPrompt = text.slice(promptIdx, promptIdx + 600);
+    var afterPrompt = text.slice(promptIdx, promptIdx + 800);
     var lines = afterPrompt.split('\n');
     for (var j = 1; j < lines.length; j++) {
-      var line = lines[j].trim();
+      var line = lines[j].trim().replace(/^[*_`"'<>:\-\s]+|[*_`"'<>:\-\s]+$/g, '');
       if (!line) continue;
       if (isPlausibleCode(line)) {
         return line;
@@ -93,20 +115,79 @@ function extractCode(subject, body) {
     }
   }
 
-  // 3. Fallback: standalone 6-digit OTP on its own line or in subject
-  var subjSix = subj.match(/\b([0-9]{6})\b/);
-  if (subjSix && isPlausibleCode(subjSix[1])) {
-    return subjSix[1];
+  // 3. Fallback: standalone 6-to-8-digit OTP on its own line or in subject
+  var subjNum = subj.match(/\b([0-9]{6,8})\b/);
+  if (subjNum && isPlausibleCode(subjNum[1])) {
+    return subjNum[1];
   }
   var bodyLines = text.split('\n');
   for (var k = 0; k < bodyLines.length; k++) {
-    var trimmed = bodyLines[k].trim();
-    if (/^[0-9]{6}$/.test(trimmed)) {
+    var trimmed = bodyLines[k].trim().replace(/^[*_`"'<>:\-\s]+|[*_`"'<>:\-\s]+$/g, '');
+    if (/^[0-9]{6,8}$/.test(trimmed)) {
       return trimmed;
     }
   }
 
+  // 4. Retry against stripped HTML body if plain body didn't yield a code
+  if (htmlBody && body) {
+    var fromHtml = extractCode(subject, stripHtmlToText(htmlBody), null);
+    if (fromHtml) return fromHtml;
+  }
+
   return null;
+}
+
+function searchThreadsForOtp(query, maxThreads, sinceMs, hints, excludeIds) {
+  var threads = GmailApp.search(query, 0, maxThreads);
+  var matchedCandidate = null;
+
+  for (var t = 0; t < threads.length; t++) {
+    var messages = threads[t].getMessages();
+    for (var m = messages.length - 1; m >= 0; m--) {
+      var msg = messages[m];
+      var msgId = msg.getId();
+      if (excludeIds[msgId]) continue;
+
+      var msgMs = msg.getDate().getTime();
+      if (sinceMs > 0 && msgMs < sinceMs - CLOCK_SKEW_MS) continue;
+
+      var sender = msg.getFrom() || '';
+      var subject = msg.getSubject() || '';
+      var plain = msg.getPlainBody() || '';
+      var html = '';
+      var haystack = (sender + '\n' + subject + '\n' + plain).toLowerCase();
+
+      if (hints.length > 0) {
+        var anyHintMatched = false;
+        for (var hi = 0; hi < hints.length; hi++) {
+          if (haystack.indexOf(hints[hi]) !== -1) {
+            anyHintMatched = true;
+            break;
+          }
+        }
+        if (!anyHintMatched) continue;
+      }
+
+      var code = extractCode(subject, plain, null);
+      if (!code) {
+        html = msg.getBody() || '';
+        code = extractCode(subject, plain, html);
+      }
+      if (!code) continue;
+
+      if (!matchedCandidate || msgMs > matchedCandidate.received_ms) {
+        matchedCandidate = {
+          code: code,
+          message_id: msgId,
+          sender: sender,
+          subject: subject,
+          received_at: Math.floor(msgMs / 1000),
+          received_ms: msgMs,
+        };
+      }
+    }
+  }
+  return matchedCandidate;
 }
 
 function doPost(e) {
@@ -155,50 +236,42 @@ function doPost(e) {
     }
   }
 
-  var threads = GmailApp.search('label:' + OTP_LABEL + ' newer_than:' + LOOKBACK_WINDOW, 0, 15);
-  var matchedCandidate = null;
+  // 1. Primary search: jobswarm-otp label (up to 50 recent threads)
+  var matchedCandidate = searchThreadsForOtp(
+    'label:' + OTP_LABEL + ' newer_than:' + LOOKBACK_WINDOW,
+    MAX_THREADS,
+    sinceMs,
+    hints,
+    excludeIds
+  );
 
-  for (var t = 0; t < threads.length; t++) {
-    var messages = threads[t].getMessages();
-    for (var m = messages.length - 1; m >= 0; m--) {
-      var msg = messages[m];
-      var msgId = msg.getId();
-      if (excludeIds[msgId]) continue;
-
-      var msgMs = msg.getDate().getTime();
-      if (sinceMs > 0 && msgMs < sinceMs - CLOCK_SKEW_MS) continue;
-
-      var sender = msg.getFrom() || '';
-      var subject = msg.getSubject() || '';
-      var plain = msg.getPlainBody() || '';
-      var haystack = (sender + '\n' + subject + '\n' + plain).toLowerCase();
-
-      if (hints.length > 0) {
-        var anyHintMatched = false;
-        for (var hi = 0; hi < hints.length; hi++) {
-          if (haystack.indexOf(hints[hi]) !== -1) {
-            anyHintMatched = true;
-            break;
-          }
-        }
-        if (!anyHintMatched) continue;
-      }
-
-      var code = extractCode(subject, plain);
-      if (!code) continue;
-
-      // Keep the newest matching message
-      if (!matchedCandidate || msgMs > matchedCandidate.received_ms) {
-        matchedCandidate = {
-          code: code,
-          message_id: msgId,
-          sender: sender,
-          subject: subject,
-          received_at: Math.floor(msgMs / 1000),
-          received_ms: msgMs,
-        };
-      }
+  // 2. Hint-targeted search inside jobswarm-otp in case >50 threads exist
+  if (!matchedCandidate && hints.length > 0) {
+    var safeHints = [];
+    for (var sh = 0; sh < hints.length; sh++) {
+      var cleanH = hints[sh].replace(/["()]/g, '').trim();
+      if (cleanH) safeHints.push('"' + cleanH + '"');
     }
+    if (safeHints.length > 0) {
+      matchedCandidate = searchThreadsForOtp(
+        'label:' + OTP_LABEL + ' (' + safeHints.join(' OR ') + ') newer_than:' + LOOKBACK_WINDOW,
+        25,
+        sinceMs,
+        hints,
+        excludeIds
+      );
+    }
+  }
+
+  // 3. Wider fallback across Inbox/All Mail/Spam (excluding Trash) if the Gmail label filter missed a custom sender
+  if (!matchedCandidate) {
+    matchedCandidate = searchThreadsForOtp(
+      FALLBACK_QUERY,
+      30,
+      sinceMs,
+      hints,
+      excludeIds
+    );
   }
 
   if (matchedCandidate) {
