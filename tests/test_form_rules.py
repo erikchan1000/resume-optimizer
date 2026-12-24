@@ -495,3 +495,12 @@ def test_history_start_date_year_and_month_not_blocked() -> None:
     assert detect_unprofiled_or_legal_blocker("Start date year", False, answers) is None
     assert detect_unprofiled_or_legal_blocker("Start date month", False, answers) is None
     assert detect_unprofiled_or_legal_blocker("End date year", False, answers) is None
+
+
+def test_work_auth_accuracy_attestation_is_other() -> None:
+    label = (
+        "I understand that Peloton relies on my answers about work authorization "
+        "and sponsorship. If any answer is inaccurate or incomplete, Peloton may "
+        "stop considering my application, withdraw any offer, or end my employment.*"
+    )
+    assert classify_work_auth_question(label) == "other"

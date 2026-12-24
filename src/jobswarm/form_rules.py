@@ -364,6 +364,12 @@ _HUB_REGEXES: dict[str, tuple[re.Pattern[str], ...]] = {
 }
 
 
+_WORK_AUTH_ATTESTATION_RE = re.compile(
+    r"(?:relies\s+on\s+my\s+answers|if\s+any\s+answer\s+is\s+inaccurate|certify\s+that\s+my\s+answers)",
+    re.IGNORECASE,
+)
+
+
 def classify_work_auth_question(label: str) -> WorkAuthKind:
     """Classify a work-authorization / sponsorship question with safe polarity.
 
@@ -373,6 +379,8 @@ def classify_work_auth_question(label: str) -> WorkAuthKind:
     """
     text = _norm(label)
     if not text:
+        return "other"
+    if _WORK_AUTH_ATTESTATION_RE.search(text) is not None:
         return "other"
 
     has_auth = _WORK_AUTH_INTENT_RE.search(text) is not None
