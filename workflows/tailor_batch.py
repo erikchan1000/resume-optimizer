@@ -47,8 +47,23 @@ def run_cli(cli_args, *, check=True):
     return json.loads(proc.stdout), proc.returncode
 
 
-def load_tailored_resume_schema():
+def load_tailored_resume_schema(canonical_skill_keys=None):
     """Return a flat, $ref-free JSON schema for TailoredResume compatible with `finish`."""
+    if canonical_skill_keys:
+        skills_schema = {
+            "type": "object",
+            "properties": {
+                k: {"type": "array", "items": {"type": "string"}}
+                for k in canonical_skill_keys
+            },
+            "required": list(canonical_skill_keys),
+            "additionalProperties": False,
+        }
+    else:
+        skills_schema = {
+            "type": "object",
+            "additionalProperties": {"type": "array", "items": {"type": "string"}},
+        }
     return {
         "type": "object",
         "properties": {
@@ -118,10 +133,7 @@ def load_tailored_resume_schema():
                     "required": ["project_id", "title", "tech_stack", "bullets"],
                 },
             },
-            "skills": {
-                "type": "object",
-                "additionalProperties": {"type": "array", "items": {"type": "string"}},
-            },
+            "skills": skills_schema,
             "education": {
                 "type": "array",
                 "items": {
@@ -198,7 +210,7 @@ else:
     canonical_skill_keys = list(experience_bank_dict["skills"].keys())
     skill_keys_label = ", ".join(f"`{k}`" for k in canonical_skill_keys)
     first_skill_key = canonical_skill_keys[0]
-    tailored_resume_schema = load_tailored_resume_schema()
+    tailored_resume_schema = load_tailored_resume_schema(canonical_skill_keys)
     bundles = [
         run_cli(["get-job", str(jid), "--compact", "--max-jd-chars", str(max_jd_chars)])[0]["job"]
         for jid in job_ids
