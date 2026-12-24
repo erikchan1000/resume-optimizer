@@ -29,8 +29,6 @@ import json
 import subprocess
 from pathlib import Path
 
-import yaml
-
 explicit_ids = args.get("job_ids") or []
 limit = int(args.get("limit", 10))
 max_jd_chars = int(args.get("max_jd_chars", 6000))
@@ -182,9 +180,18 @@ log(f"Selected {len(job_ids)} job(s) for zero-tool parallel tailoring & verifica
 if not job_ids:
     log("No triaged jobs waiting.")
 else:
-    experience_bank_dict = yaml.safe_load(
-        Path("profile/experience_bank.yaml").read_text(encoding="utf-8")
+    bank_proc = subprocess.run(
+        [
+            "python3",
+            "-c",
+            "import json; from jobswarm.profile import load_experience_bank; "
+            "print(json.dumps(load_experience_bank().model_dump()))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
     )
+    experience_bank_dict = json.loads(bank_proc.stdout)
     if not isinstance(experience_bank_dict, dict):
         raise ValueError("profile/experience_bank.yaml must deserialize to a mapping.")
     experience_bank_json = json.dumps(experience_bank_dict, indent=2)
