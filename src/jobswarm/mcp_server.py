@@ -371,6 +371,63 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
             required=["stage"],
         ),
     },
+    {
+        "name": "jobswarm_otp_ping",
+        "description": (
+            "Ping the Gmail Apps Script OTP bridge to verify URL, shared secret auth, "
+            "and `jobswarm-otp` Gmail label health before starting ATS applications."
+        ),
+        "inputSchema": _obj_schema({}),
+    },
+    {
+        "name": "jobswarm_wait_for_otp",
+        "description": (
+            "Poll the Gmail Apps Script OTP bridge for a matching, unconsumed email verification/security "
+            "code (e.g., Greenhouse 8-char code or Ashby/Workday/Lever email OTP) with PostgreSQL "
+            "consume-once tracking so the agent can enter the code and continue submitting an application."
+        ),
+        "inputSchema": _obj_schema(
+            {
+                "since_epoch": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Unix epoch lower bound recorded right before clicking Submit/Send Code (default: now - 30s).",
+                },
+                "provider": {
+                    "type": "string",
+                    "description": "ATS provider hint / metadata (e.g. greenhouse, ashby, lever, workday).",
+                },
+                "company": {
+                    "type": "string",
+                    "description": "Target company name hint / metadata (e.g. Stripe, Anthropic, TaskRabbit).",
+                },
+                "hints": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1},
+                    "description": "Optional explicit sender/subject/company substring hints (defaults to [provider, company]).",
+                },
+                "timeout_s": {
+                    "type": "number",
+                    "minimum": 1.0,
+                    "maximum": 300.0,
+                    "default": 60.0,
+                    "description": "Maximum seconds to poll for the email OTP (default 60).",
+                },
+                "poll_interval_s": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 30.0,
+                    "default": 3.0,
+                    "description": "Seconds between bridge polls (default 3).",
+                },
+                "no_db": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true, skip PostgreSQL consume-once tracking in consumed_otp_messages.",
+                },
+            }
+        ),
+    },
 ]
 
 RESOURCES_CATALOG: list[dict[str, Any]] = [
@@ -553,6 +610,15 @@ def _build_validators() -> dict[str, Any]:
         submit: bool = False
         headed: bool = False
 
+    class WaitForOtpArgs(StrictArgs):
+        since_epoch: int | None = Field(default=None, ge=0)
+        provider: str | None = None
+        company: str | None = None
+        hints: list[str] | None = None
+        timeout_s: float = Field(default=60.0, ge=1.0, le=300.0)
+        poll_interval_s: float = Field(default=3.0, ge=0.0, le=30.0)
+        no_db: bool = False
+
     return {
         "jobswarm_status": EmptyArgs,
         "jobswarm_list_boards": ListBoardsArgs,
@@ -572,6 +638,8 @@ def _build_validators() -> dict[str, Any]:
         "jobswarm_onboarding_next": OnboardingNextArgs,
         "jobswarm_add_achievement": AddAchievementArgs,
         "jobswarm_prepare_swarm_run": PrepareSwarmRunArgs,
+        "jobswarm_otp_ping": EmptyArgs,
+        "jobswarm_wait_for_otp": WaitForOtpArgs,
     }
 
 
@@ -1280,6 +1348,45 @@ class JobSwarmMCPServer:
             )
         return {"ok": True, "achievement": saved}, False
 
+    def _tool_otp_ping(self, _args: Any) -> tuple[dict[str, Any], bool]:
+        from jobswarm.otp import ping_otp_bridge
+
+        root = self._get_repo_root()
+        res = ping_otp_bridge(repo_root=root)
+        return {"ok": True, **res.model_dump()}, False
+
+    def _tool_wait_for_otp(self, args: Any) -> tuple[dict[str, Any], bool]:
+        import time
+
+        from jobswarm.otp import wait_for_otp
+
+        root = self._get_repo_root()
+        since_epoch = args.since_epoch if args.since_epoch is not None else int(time.time()) - 30
+        if args.no_db:
+            res = wait_for_otp(
+                since_epoch=since_epoch,
+                hints=args.hints,
+                db=None,
+                provider=args.provider,
+                company=args.company,
+                timeout_s=args.timeout_s,
+                poll_interval_s=args.poll_interval_s,
+                repo_root=root,
+            )
+        else:
+            with self._open_db(root) as db:
+                res = wait_for_otp(
+                    since_epoch=since_epoch,
+                    hints=args.hints,
+                    db=db,
+                    provider=args.provider,
+                    company=args.company,
+                    timeout_s=args.timeout_s,
+                    poll_interval_s=args.poll_interval_s,
+                    repo_root=root,
+                )
+        return {"ok": True, **res.model_dump()}, False
+
     def _tool_dispatch(self) -> dict[str, Callable[[Any], tuple[dict[str, Any], bool]]]:
         return {
             "jobswarm_status": self._tool_status,
@@ -1300,6 +1407,8 @@ class JobSwarmMCPServer:
             "jobswarm_onboarding_next": self._tool_onboarding_next,
             "jobswarm_add_achievement": self._tool_add_achievement,
             "jobswarm_prepare_swarm_run": self._tool_prepare_swarm_run,
+            "jobswarm_otp_ping": self._tool_otp_ping,
+            "jobswarm_wait_for_otp": self._tool_wait_for_otp,
         }
 
     # ------------------------------------------------------------------

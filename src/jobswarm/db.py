@@ -1992,6 +1992,38 @@ class JobSwarmDB:
                 (host, epoch),
             )
 
+    def recent_consumed_otp_ids(self, *, limit: int = 100) -> list[str]:
+        if limit <= 0:
+            raise ValueError(f"limit must be positive, got {limit}")
+        rows = self.conn.execute(
+            "SELECT message_id FROM consumed_otp_messages "
+            "ORDER BY consumed_at DESC, id DESC LIMIT %s",
+            (limit,),
+        ).fetchall()
+        return [str(r["message_id"]) for r in rows]
+
+    def record_consumed_otp(
+        self,
+        message_id: str,
+        *,
+        provider: str | None = None,
+        company: str | None = None,
+        code_length: int,
+        received_at_epoch: int | None = None,
+    ) -> bool:
+        if not message_id or not message_id.strip():
+            raise ValueError("message_id must be non-empty")
+        with self.conn.transaction():
+            row = self.conn.execute(
+                "INSERT INTO consumed_otp_messages "
+                "(message_id, provider, company, code_length, received_at) "
+                "VALUES (%s, %s, %s, %s, to_timestamp(%s::double precision)) "
+                "ON CONFLICT (message_id) DO NOTHING "
+                "RETURNING id",
+                (message_id, provider, company, code_length, received_at_epoch),
+            ).fetchone()
+        return row is not None
+
     def status_summary(self) -> dict[str, Any]:
         counts = {
             r["status"]: int(r["cnt"])

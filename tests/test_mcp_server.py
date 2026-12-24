@@ -40,6 +40,8 @@ EXPECTED_TOOLS = {
     "jobswarm_onboarding_next",
     "jobswarm_add_achievement",
     "jobswarm_prepare_swarm_run",
+    "jobswarm_otp_ping",
+    "jobswarm_wait_for_otp",
 }
 
 
@@ -433,3 +435,87 @@ def test_stdio_loop_handles_roundtrip_and_errors(pg_db: JobSwarmDB) -> None:
     assert responses[4]["id"] == 4
     assert responses[4]["result"]["isError"] is True
     assert "ValidationError" in responses[4]["result"]["content"][0]["text"]
+
+
+def test_mcp_otp_ping_and_wait_for_otp(
+    pg_db: JobSwarmDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jobswarm import otp as otp_mod
+
+    server = JobSwarmMCPServer(repo_root=REPO_ROOT, dsn=DEFAULT_TEST_DATABASE_URL)
+
+    def fake_ping(*, repo_root: Path | None = None, **_kwargs: Any) -> otp_mod.OtpPingResult:
+        assert repo_root == REPO_ROOT
+        return otp_mod.OtpPingResult(
+            ok=True,
+            pong=True,
+            label="jobswarm-otp",
+            label_exists=True,
+            server_time_epoch=1798083881,
+        )
+
+    captured: dict[str, Any] = {}
+
+    def fake_wait(**kwargs: Any) -> otp_mod.OtpResult:
+        captured.update(kwargs)
+        return otp_mod.OtpResult(
+            code="Ab12Cd34",
+            message_id="msg-mcp-1",
+            sender="no-reply@greenhouse.io",
+            subject="Security code for your application",
+            received_at=1798083885,
+            elapsed_seconds=1.25,
+        )
+
+    monkeypatch.setattr(otp_mod, "ping_otp_bridge", fake_ping)
+    monkeypatch.setattr(otp_mod, "wait_for_otp", fake_wait)
+
+    ping_payload, ping_err = _call_tool(server, "jobswarm_otp_ping", {})
+    assert ping_err is False
+    assert ping_payload["ok"] is True
+    assert ping_payload["pong"] is True
+    assert ping_payload["label"] == "jobswarm-otp"
+    assert ping_payload["label_exists"] is True
+
+    otp_payload, otp_err = _call_tool(
+        server,
+        "jobswarm_wait_for_otp",
+        {
+            "since_epoch": 1798083880,
+            "provider": "greenhouse",
+            "company": "Stripe",
+            "timeout_s": 45.0,
+            "poll_interval_s": 2.0,
+        },
+    )
+    assert otp_err is False
+    assert otp_payload["ok"] is True
+    assert otp_payload["code"] == "Ab12Cd34"
+    assert otp_payload["message_id"] == "msg-mcp-1"
+    assert captured["since_epoch"] == 1798083880
+    assert captured["provider"] == "greenhouse"
+    assert captured["company"] == "Stripe"
+    assert captured["timeout_s"] == 45.0
+    assert captured["poll_interval_s"] == 2.0
+    assert captured["db"] is not None
+
+    # no_db=True passes db=None
+    captured.clear()
+    otp_no_db, otp_no_db_err = _call_tool(
+        server,
+        "jobswarm_wait_for_otp",
+        {"since_epoch": 1798083880, "hints": ["greenhouse", "Anthropic"], "no_db": True},
+    )
+    assert otp_no_db_err is False
+    assert otp_no_db["code"] == "Ab12Cd34"
+    assert captured["db"] is None
+    assert captured["hints"] == ["greenhouse", "Anthropic"]
+
+    # Invalid timeout_s rejected cleanly as isError=True
+    bad_payload, bad_err = _call_tool(
+        server,
+        "jobswarm_wait_for_otp",
+        {"timeout_s": 0.0},
+    )
+    assert bad_err is True
+    assert "ValidationError" in bad_payload["error"]

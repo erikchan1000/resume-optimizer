@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -32,12 +33,14 @@ from jobswarm.browser import (
 from jobswarm.db import JobSwarmDB, utc_now
 from jobswarm.egress import extract_host, pace_host
 from jobswarm.models import ApplicationAnswers, StrictModel, TargetingPolicy
+from jobswarm.otp import wait_for_otp
 
 StepAction = Literal[
     "goto",
     "click",
     "wait_selector",
     "fill",
+    "fill_email_otp",
     "select",
     "combobox",
     "check",
@@ -65,6 +68,7 @@ _SELECTOR_REQUIRED_ACTIONS = {
     "click",
     "wait_selector",
     "fill",
+    "fill_email_otp",
     "select",
     "combobox",
     "check",
@@ -89,6 +93,8 @@ class FlowStep(StrictModel):
     option_selector: str | None = None
     optional: bool = False
     timeout_ms: int = Field(default=8000, ge=500, le=60000)
+    otp_hints: list[str] = Field(default_factory=list)
+    otp_timeout_s: int = Field(default=60, ge=5, le=300)
 
     @model_validator(mode="after")
     def _validate_action_requirements(self) -> FlowStep:
@@ -548,6 +554,7 @@ def _replay_flow_once(
         ) as session:
             page = session.page
             used_cdp_url = session.cdp_url
+            last_trigger_epoch: int = int(time.time())
 
             for idx, step in enumerate(flow.steps):
                 val = resolved_values.get(step.id)
@@ -634,11 +641,58 @@ def _replay_flow_once(
                         target, matched_sel = _resolve_frame_and_selector(
                             page, frame_hint, step, wait_state="visible"
                         )
+                        last_trigger_epoch = int(time.time())
                         target.locator(matched_sel).first.click(timeout=step.timeout_ms)
                         page.wait_for_timeout(3000)
                         page.screenshot(path=str(confirm_png), full_page=True)
                         final_screenshot = confirm_png
                         submitted = True
+
+                    elif step.action == "fill_email_otp":
+                        target, matched_sel = _resolve_frame_and_selector(
+                            page, frame_hint, step, wait_state="visible"
+                        )
+                        otp_locs = target.locator(matched_sel)
+                        hints = (
+                            step.otp_hints
+                            if step.otp_hints
+                            else [h for h in (flow.provider, flow.company) if h and h != "_default"]
+                        )
+                        try:
+                            otp = wait_for_otp(
+                                since_epoch=last_trigger_epoch,
+                                hints=hints,
+                                db=db,
+                                provider=flow.provider,
+                                company=flow.company,
+                                timeout_s=float(step.otp_timeout_s),
+                                repo_root=repo_root,
+                            )
+                        except (TimeoutError, RuntimeError) as otp_exc:
+                            page.screenshot(path=str(staged_png), full_page=True)
+                            return FlowReplayResult(
+                                ok=False,
+                                flow_found=True,
+                                flow_path=flow_path_str,
+                                blocker=str(otp_exc),
+                                outcome="blocker",
+                                screenshot_path=str(staged_png.resolve()),
+                                error=str(otp_exc),
+                            )
+                        if otp_locs.count() == len(otp.code) and len(otp.code) > 1:
+                            for char_idx, ch in enumerate(otp.code):
+                                otp_locs.nth(char_idx).fill(ch, timeout=step.timeout_ms)
+                        else:
+                            otp_locs.first.fill(otp.code, timeout=step.timeout_ms)
+                        executed_steps.append(
+                            {
+                                "id": step.id,
+                                "action": step.action,
+                                "status": "ok",
+                                "otp_message_id": otp.message_id,
+                            }
+                        )
+                        continue
 
                     else:
                         wait_state: Literal["attached", "visible"] = (
@@ -661,6 +715,7 @@ def _replay_flow_once(
                             if step.action == "wait_selector":
                                 pass
                             elif step.action == "click":
+                                last_trigger_epoch = int(time.time())
                                 loc.click(timeout=step.timeout_ms)
                                 page.wait_for_timeout(800)
                             elif step.action == "fill":

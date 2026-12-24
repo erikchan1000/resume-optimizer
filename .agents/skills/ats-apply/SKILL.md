@@ -12,7 +12,7 @@ description: >-
 ## Safety Brakes (Non-Negotiable)
 1. **Run serially per host** — NEVER fan out concurrent browser sessions against the same ATS host (different hosts may run concurrently in `workflows/apply_queue.py`, each using its own isolated `.playwright-profiles/<host>/`).
 2. **Zero-Focus Background Execution** — `browser-inspect`, `browser-stage`, and `flow-replay` connect to the Docker headful Chrome (`JOBSWARM_CDP_URL`, Xvfb + noVNC) by default, or launch local headful Chrome parked offscreen when no CDP URL is set. Never use `--headed` GUI windows on macOS unless the user explicitly asks for manual handoff.
-3. **Invisible reCAPTCHA is probed, not blindly blocked.** `jobswarm/captcha.py` calls the page's own `grecaptcha.enterprise.execute()` and treats an issued token as passable; a **displayed** challenge (image grid), interactive widget, anti-bot wall, or 2FA wall still fails closed: log in `side_questions` and mark the job `blocked`.
+3. **Invisible reCAPTCHA is probed; email OTP codes are auto-retrieved; CAPTCHAs/SMS 2FA fail closed.** `jobswarm/captcha.py` calls the page's own `grecaptcha.enterprise.execute()` and treats an issued token as passable. When an ATS asks for an **email verification/security code** (e.g., Greenhouse 8-char code or Ashby/Workday/Lever email OTP), retrieve it via the Gmail Apps Script OTP bridge (`python3 -m jobswarm wait-for-otp` / MCP `jobswarm_wait_for_otp` / Tier-1 `fill_email_otp`) before marking blocked. Any **displayed** CAPTCHA challenge (image grid), interactive CAPTCHA widget, anti-bot wall, SMS/authenticator 2FA, or OTP timeout/error MUST fail closed: log in `side_questions` and mark the job `blocked`.
 4. **Never guess `null` profile fields.** Check `profile/application_answers.yaml`. If a required field or `{{...}}` flow variable resolves to `null` / missing, log it via `python3 -m jobswarm ask-question <job_id> --category missing_profile --question "..."` and stop.
 5. **Default mode is `stage`:** Fill fields, upload the verified PDF, capture `staged.png`, and STOP before Submit unless the user explicitly passed `--submit` / authorized `auto` mode.
 
@@ -20,6 +20,7 @@ description: >-
 
 ### 1. Pre-flight Check
 - Run `python3 -m jobswarm get-job <job_id>` and confirm `status == "verified"`, a `resume_pdf` artifact exists, and inspect `candidate_context_block` (or run `python3 -m jobswarm context-show` for full answered discovery prompts and verified achievements).
+- Verify Gmail OTP bridge readiness once per session with `python3 -m jobswarm otp-ping` (or MCP `jobswarm_otp_ping`).
 - Read `profile/application_answers.yaml` and `profile/experience_bank.yaml`.
 
 ### 2. Tier 1 — Static JSON Flow Replay (Fast Path, 0 LLM Nav Tokens)
@@ -67,3 +68,15 @@ description: >-
      python3 -m jobswarm flow-save <run_dir>/flow.json
      ```
    - Record any reusable ATS quirk or outcome lesson via `python3 -m jobswarm lesson-add`.
+
+### 4. Email Verification / Security Codes (OTP)
+- **Pre-flight:** Verify the Gmail Apps Script OTP bridge is reachable and `label_exists == true` via `python3 -m jobswarm otp-ping` (or MCP tool `jobswarm_otp_ping`).
+- **On-the-fly retrieval:** Record `since_epoch` (`int(time.time()) - 5`) right **before** clicking Submit / Send Code. When an ATS asks for an email verification/security code (e.g., Greenhouse 8-character security code or Ashby/Workday/Lever 6-digit email OTP), do **NOT** mark it as a blocker immediately — pull the code using either:
+  - **CLI:**
+    ```bash
+    python3 -m jobswarm wait-for-otp --provider <provider> --company <company> --since <epoch>
+    ```
+  - **MCP tool:** `jobswarm_wait_for_otp(since_epoch=<epoch>, provider="<provider>", company="<company>", timeout_s=60)`
+  - **Tier-1 Static Flow:** Encode `"action": "fill_email_otp"` directly in an `AtsFlow` step (supports both single-input OTP fields and multi-box inputs such as Greenhouse's 8 single-character `input[id^='security-input-']` boxes).
+- **Submitting the code:** Fill the retrieved `code` into the OTP field(s) (filling each character across the 8 boxes when Greenhouse renders `#security-input-0`..`#security-input-7`), click Submit again, and verify the post-submit confirmation page before recording `applied`.
+- **Fail closed on timeout/error:** If `wait-for-otp` times out or returns an error, record the blocker via `python3 -m jobswarm ask-question <job_id> --category blocker --question "..."` and stop.

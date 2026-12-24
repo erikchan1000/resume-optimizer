@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from jobswarm.dedupe import detect_board_from_url
 from jobswarm.flows import AtsFlow, FlowReplayResult, list_flows, load_flow, replay_flow, save_flow
 from jobswarm.ingest import RawJobPosting, fetch_board_jobs, fetch_url_jd, ingest_postings
 from jobswarm.models import BoardEntry, TailoredResume
+from jobswarm.otp import ping_otp_bridge, wait_for_otp
 from jobswarm.profile import (
     find_unset_answer_fields,
     load_application_answers,
@@ -752,6 +754,41 @@ def cmd_context_achievement_add(args: argparse.Namespace) -> None:
     _emit({"ok": True, "achievement": saved})
 
 
+def cmd_otp_ping(_: argparse.Namespace) -> None:
+    root = get_repo_root()
+    res = ping_otp_bridge(repo_root=root)
+    _emit({"ok": True, **res.model_dump()})
+
+
+def cmd_wait_for_otp(args: argparse.Namespace) -> None:
+    root = get_repo_root()
+    since_epoch = args.since if args.since is not None else int(time.time()) - 30
+    if args.no_db:
+        res = wait_for_otp(
+            since_epoch=since_epoch,
+            hints=args.hint,
+            db=None,
+            provider=args.provider,
+            company=args.company,
+            timeout_s=args.timeout,
+            poll_interval_s=args.poll_interval,
+            repo_root=root,
+        )
+    else:
+        with JobSwarmDB(repo_root=root) as db:
+            res = wait_for_otp(
+                since_epoch=since_epoch,
+                hints=args.hint,
+                db=db,
+                provider=args.provider,
+                company=args.company,
+                timeout_s=args.timeout,
+                poll_interval_s=args.poll_interval,
+                repo_root=root,
+            )
+    _emit({"ok": True, **res.model_dump()})
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="jobswarm", description="JobSwarm deterministic agent toolbelt")
     sub = p.add_subparsers(dest="command", required=True)
@@ -943,6 +980,20 @@ def build_parser() -> argparse.ArgumentParser:
     caa.add_argument("--tags", default="", help="Comma-separated tags")
     caa.add_argument("--source-ref", default="")
     caa.set_defaults(func=cmd_context_achievement_add)
+
+    sub.add_parser("otp-ping", help="Ping Gmail Apps Script OTP bridge and verify label/auth").set_defaults(
+        func=cmd_otp_ping
+    )
+
+    wo = sub.add_parser("wait-for-otp", help="Poll Gmail Apps Script OTP bridge for a verification code")
+    wo.add_argument("--since", type=int, default=None, help="Unix epoch lower bound (default: now - 30s)")
+    wo.add_argument("--hint", action="append", default=None, help="Sender/subject/company hint (repeatable)")
+    wo.add_argument("--provider", default=None, help="ATS provider hint / metadata")
+    wo.add_argument("--company", default=None, help="Company hint / metadata")
+    wo.add_argument("--timeout", type=float, default=60.0, help="Max wait seconds (default: 60)")
+    wo.add_argument("--poll-interval", type=float, default=3.0, help="Seconds between polls (default: 3)")
+    wo.add_argument("--no-db", action="store_true", help="Skip PostgreSQL consume-once tracking")
+    wo.set_defaults(func=cmd_wait_for_otp)
 
     return p
 

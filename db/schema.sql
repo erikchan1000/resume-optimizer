@@ -275,3 +275,20 @@ CREATE TABLE IF NOT EXISTS candidate_achievements (
 
 CREATE INDEX IF NOT EXISTS idx_candidate_achievements_category
     ON candidate_achievements (category, id ASC);
+
+-- ============================================================================
+-- EMAIL OTP CONSUME-ONCE TRACKING: prevent concurrent workers reusing codes
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS consumed_otp_messages (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    message_id text NOT NULL UNIQUE,
+    provider text,
+    company text,
+    code_length integer NOT NULL CHECK (code_length >= 4 AND code_length <= 32),
+    received_at timestamptz,
+    consumed_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_consumed_otp_messages_consumed_at
+    ON consumed_otp_messages (consumed_at DESC);

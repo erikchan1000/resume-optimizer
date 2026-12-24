@@ -26,6 +26,7 @@ description: >-
    python3 -m jobswarm init
    python3 -m jobswarm profile-check
    python3 -m jobswarm context-show
+   python3 -m jobswarm otp-ping
    python3 -m jobswarm status
    ```
    If `unset_application_answers` has required fields (like `work_authorization.*`), alert the user before Stage 3 (Stages 1–2 can still run!). Inject `candidate_context` (answered discovery prompts + verified achievements with `truth_caveats`) before drafting custom screening answers in Stage 3, and ALWAYS distill answers concisely for an external audience (2–4 crisp sentences, plain product names and easy-to-understand metrics—never leaking internal repo slugs, PR numbers, file paths, or obscure LOC/test counts). If targeting filters were tightened, run `python3 -m jobswarm rescope` first.
@@ -42,6 +43,7 @@ description: >-
 4. **Stage 3 — Host-Sharded Headless Stage / Apply + Static Flow Caching:**
    - Run `workflows/apply_queue.py` via `run_workflow` (default `submit=false`, `headed=false` so every application runs silently in the background, stops safely at `staged.png`, and never steals focus).
    - Distinct ATS hosts run simultaneously; same-host jobs stay serial and rate-paced.
+   - **Email OTP auto-retrieval:** When submitting (`submit=true`), Greenhouse/Ashby/Workday/Lever email verification codes are retrieved automatically via `python3 -m jobswarm wait-for-otp` (or MCP `jobswarm_wait_for_otp` / Tier-1 `fill_email_otp` step) instead of stopping at `blocked`; only OTP timeouts/errors, displayed CAPTCHAs, and SMS/app 2FA fail closed.
    - Review any open `side_questions` (unset profile fields, CAPTCHA/anti-bot blockers, or custom questions) via `python3 -m jobswarm questions`.
 
 5. **Post-Run — Lessons (ARTEX Loop B):**
