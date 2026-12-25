@@ -286,6 +286,11 @@ _HISTORY_DATE_PART_RE = re.compile(
     re.IGNORECASE,
 )
 
+_RELOCATION_START_DATE_CONTEXT_RE = re.compile(
+    r"\b(?:relocat\w*|based\s+in|on[\s-]?site|hybrid|commut\w*|willing\s+to\s+move|before\s+your\s+start\s+date)\b",
+    re.IGNORECASE,
+)
+
 _START_DATE_RE = re.compile(
     r"(?:"
     r"\bearliest\s+start\s+date\b"
@@ -821,6 +826,7 @@ def detect_unprofiled_or_legal_blocker(
     if (
         classify_work_auth_question(text) == "other"
         and _HISTORY_DATE_PART_RE.match(text) is None
+        and _RELOCATION_START_DATE_CONTEXT_RE.search(text) is None
         and _START_DATE_RE.search(text) is not None
     ):
         if _lookup_nonempty(answers, "employment", "earliest_start_date") is None:
@@ -865,5 +871,17 @@ def verify_ashby_confirmation(dom_state: AshbyDomState | dict[str, Any]) -> tupl
         for phrase in _CONFIRMATION_PHRASES:
             if phrase in norm_candidate:
                 return (True, candidate.strip())
+
+    # Dedicated Ashby green Success confirmation banner (custom per-company copy)
+    # ONLY accepted when spinner is gone, no validation errors, AND both form & submit button are gone.
+    if not form_still_present and not has_submit_button_visible:
+        norm_container = _norm(confirmation_container_text)
+        has_success_heading = any(_strip_edge(h) == "success" for h in heading_texts)
+        if norm_container and (
+            norm_container.startswith("success ")
+            or norm_container == "success"
+            or has_success_heading
+        ):
+            return (True, confirmation_container_text.strip())
 
     return (False, "no dedicated confirmation container or heading matched")

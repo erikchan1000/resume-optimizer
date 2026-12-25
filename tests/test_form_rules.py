@@ -550,3 +550,30 @@ def test_configured_legal_disclosures_unblock_non_compete_and_arbitration() -> N
         detect_unprofiled_or_legal_blocker("Passport Country*", True, answers_with_passport)
         is None
     )
+
+
+def test_relocation_before_start_date_not_blocked_and_ashby_custom_success_banner() -> None:
+    answers = {
+        "identity": {"postal_code": None},
+        "employment": {"earliest_start_date": None},
+    }
+    firecrawl_q = (
+        "This role is on-site 3+ days a week at SF HQ or the Toronto Hub. "
+        "Are you currently based in the Bay Area or Greater Toronto Area, "
+        "or willing to relocate to one of them before your start date? (Required to be considered.)"
+    )
+    assert detect_unprofiled_or_legal_blocker(firecrawl_q, True, answers) is None
+
+    ok, matched = verify_ashby_confirmation(
+        {
+            "url": "https://jobs.ashbyhq.com/writer/abc/application",
+            "has_active_spinner": False,
+            "has_submit_button_visible": False,
+            "form_still_present": False,
+            "validation_errors": [],
+            "confirmation_container_text": "Success Thanks, got it! You'll hear from us soon.",
+            "heading_texts": ["Software engineer, generative AI", "Success"],
+        }
+    )
+    assert ok is True
+    assert "Thanks, got it!" in matched
