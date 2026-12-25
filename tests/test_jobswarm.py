@@ -89,12 +89,17 @@ def test_profile_files_load_strictly() -> None:
     boards = load_boards()
 
     assert bank.contact.name == "Erik Chan"
+    assert bank.education[0].degree == "B.A. Economics"
+    assert answers.identity.postal_code == "95132"
+    assert answers.employment.earliest_start_date == "2027-01-05"
     assert len(bank.experience) == 4
     assert len(bank.projects) == 0
     assert policy.submit_policy.default_mode == "stage"
     assert len(boards.boards) >= 8
     unset = find_unset_answer_fields(answers)
-    assert "identity.postal_code" in unset
+    assert "identity.postal_code" not in unset
+    assert "employment.earliest_start_date" not in unset
+    assert "legal.finra_oba" in unset
     assert "work_authorization.authorized_in_us" not in unset
 
 

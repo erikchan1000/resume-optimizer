@@ -15,7 +15,7 @@ identity:
   state_code: CA
   country: United States
   passport_country: United States
-  postal_code: null
+  postal_code: "95132"
   linkedin: https://www.linkedin.com/in/ErikChan01
   github: https://github.com/erikchan1000
   website: https://erikchan1000.github.io/threejs-portfolio/
@@ -25,7 +25,7 @@ employment:
   current_title: Co-Founder & CTO
   years_of_experience: 4
   notice_period: "2 weeks"
-  earliest_start_date: null
+  earliest_start_date: "2027-01-05"
 
 work_authorization:
   # Fill these explicitly before running live ATS submissions.

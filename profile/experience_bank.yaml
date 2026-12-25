@@ -170,6 +170,6 @@ skills:
 education:
   - id: edu-ucr
     school: University of California, Riverside
-    degree: null
+    degree: "B.A. Economics"
     dates: Sep 2018 - Jun 2022
     gpa: "3.91"
