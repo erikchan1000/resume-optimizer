@@ -282,7 +282,7 @@ _DECLINE_PHRASE_RE = re.compile(
 )
 
 _HISTORY_DATE_PART_RE = re.compile(
-    r"^\s*(?:start|end)\s+date\s+(?:month|year)\s*$",
+    r"^\s*(?:start|end)\s+date\s+(?:month|year)\s*\*?\s*$",
     re.IGNORECASE,
 )
 
