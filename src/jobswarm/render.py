@@ -134,7 +134,6 @@ def render_resume_html(resume: TailoredResume) -> str:
     exp_blocks: list[str] = []
     for exp in resume.experience:
         bullets_html = "".join(f"<li>{_esc(b.text)}</li>" for b in exp.bullets)
-        stack_str = ", ".join(exp.tech_stack)
         exp_blocks.append(
             f"""
             <div class="entry">
@@ -144,7 +143,6 @@ def render_resume_html(resume: TailoredResume) -> str:
               </div>
               <div class="subrow">
                 <span class="role">{_esc(exp.role)}</span>
-                <span class="stack"> | {_esc(stack_str)}</span>
               </div>
               <ul>{bullets_html}</ul>
             </div>
@@ -298,7 +296,7 @@ def render_resume_docx(resume: TailoredResume, out_path: Path) -> Path:
         r = p.add_run(f"{exp.company} | {exp.location} | {exp.dates}")
         r.bold = True
         r.font.size = Pt(9.5)
-        p2 = doc.add_paragraph(f"{exp.role} | {', '.join(exp.tech_stack)}")
+        p2 = doc.add_paragraph(exp.role)
         p2.runs[0].italic = True
         p2.runs[0].font.size = Pt(9)
         for b in exp.bullets:

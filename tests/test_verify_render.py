@@ -366,3 +366,26 @@ def test_verify_pdf_layout_rejects_orphans_unless_allowed(tmp_path: Path) -> Non
     assert allowed_report.orphan_lines
     assert not any("orphan" in e.lower() for e in allowed_report.errors)
     assert any("orphan" in w.lower() for w in allowed_report.warnings)
+
+
+def test_render_omits_per_role_tech_stack_subtitles(tmp_path: Path) -> None:
+    import html as _html
+
+    from docx import Document
+
+    from jobswarm.render import render_resume_docx, render_resume_html
+
+    bank = _make_bank()
+    tailored = _make_tailored(bank)
+    role = tailored.experience[0].role
+    stack_str = ", ".join(tailored.experience[0].tech_stack)
+
+    html_out = render_resume_html(tailored)
+    assert f'<span class="role">{_html.escape(role, quote=True)}</span>' in html_out
+    assert f"| {_html.escape(stack_str, quote=True)}" not in html_out
+
+    docx_path = render_resume_docx(tailored, tmp_path / "resume.docx")
+    doc = Document(str(docx_path))
+    texts = [p.text for p in doc.paragraphs]
+    assert role in texts
+    assert not any(f"{role} |" in t for t in texts)
