@@ -382,7 +382,7 @@ def verify_pdf_layout(
         page_width = page.rect.width
         text_dict = page.get_text("dict")
 
-        block_lines_list: list[list[tuple[tuple[float, float, float, float], str]]] = []
+        block_lines_list: list[list[tuple[tuple[float, float, float, float], str, bool]]] = []
         min_x0: float | None = None
         max_x1: float | None = None
         max_y1 = 0.0
@@ -390,18 +390,20 @@ def verify_pdf_layout(
         for block in text_dict.get("blocks", []):
             if block.get("type") != 0:
                 continue
-            non_empty_lines: list[tuple[tuple[float, float, float, float], str]] = []
+            non_empty_lines: list[tuple[tuple[float, float, float, float], str, bool]] = []
             for line in block.get("lines", []):
+                spans = [s for s in line.get("spans", []) if s.get("text", "").strip()]
                 line_text = "".join(span.get("text", "") for span in line.get("spans", [])).strip()
                 if not line_text:
                     continue
+                is_italic = bool(spans) and all(bool(int(s.get("flags", 0)) & 2) for s in spans)
                 bbox = tuple(float(v) for v in line["bbox"])
                 x0, _, x1, y1 = bbox
                 min_x0 = x0 if min_x0 is None else min(min_x0, x0)
                 max_x1 = x1 if max_x1 is None else max(max_x1, x1)
                 if y1 > max_y1:
                     max_y1 = y1
-                non_empty_lines.append((bbox, line_text))
+                non_empty_lines.append((bbox, line_text, is_italic))
             if non_empty_lines:
                 block_lines_list.append(non_empty_lines)
 
@@ -419,10 +421,20 @@ def verify_pdf_layout(
         content_width = (max_x1 - min_x0) if (min_x0 is not None and max_x1 is not None and max_x1 > min_x0) else page_width * 0.85
         for lines in block_lines_list:
             for idx in range(1, len(lines)):
-                prev_bbox, _ = lines[idx - 1]
-                curr_bbox, curr_text = lines[idx]
+                prev_bbox, _, prev_is_italic = lines[idx - 1]
+                curr_bbox, curr_text, curr_is_italic = lines[idx]
                 # Only treat lines strictly below the previous line as wrapped continuations
                 if curr_bbox[1] <= prev_bbox[1] + 2.0:
+                    continue
+                # A standalone italic subtitle (e.g. "Co-Founder & CTO") below a non-italic
+                # company/date header is a separate element, not a wrapped orphan line.
+                if curr_is_italic and not prev_is_italic:
+                    continue
+                # A real wrapped continuation shares the previous line's left column (or bullet
+                # indent) AND follows a line that actually spanned most of the column width.
+                # Short headers / right-aligned dates above a standalone role title never qualify.
+                prev_width = prev_bbox[2] - prev_bbox[0]
+                if abs(curr_bbox[0] - prev_bbox[0]) > 24.0 or prev_width < 0.55 * content_width:
                     continue
                 line_width = curr_bbox[2] - curr_bbox[0]
                 if len(curr_text.split()) <= 3 and line_width < 0.28 * content_width:

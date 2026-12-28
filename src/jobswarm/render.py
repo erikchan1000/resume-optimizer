@@ -15,7 +15,7 @@ from jobswarm.verify import verify_pdf_layout
 RESUME_CSS = """
 @page {
   size: letter;
-  margin: 0.48in 0.50in;
+  margin: 0.36in 0.42in;
 }
 * {
   box-sizing: border-box;
@@ -24,8 +24,8 @@ body {
   margin: 0;
   padding: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
-  font-size: 9.6pt;
-  line-height: 1.38;
+  font-size: 9.7pt;
+  line-height: 1.37;
   color: #111827;
 }
 a {
@@ -34,7 +34,7 @@ a {
 }
 header {
   text-align: center;
-  margin-bottom: 8pt;
+  margin-bottom: 7pt;
 }
 h1 {
   margin: 0 0 3pt 0;
@@ -44,16 +44,16 @@ h1 {
   color: #0f172a;
 }
 .contact {
-  font-size: 8.6pt;
+  font-size: 8.8pt;
   color: #374151;
 }
 section {
-  margin-top: 10pt;
+  margin-top: 9.5pt;
 }
 h2 {
   margin: 0 0 4pt 0;
   padding-bottom: 1.5pt;
-  font-size: 9.6pt;
+  font-size: 9.8pt;
   font-weight: 700;
   letter-spacing: 0.7pt;
   text-transform: uppercase;
@@ -61,7 +61,7 @@ h2 {
   color: #0f172a;
 }
 .entry {
-  margin-bottom: 7pt;
+  margin-bottom: 7.5pt;
 }
 .entry:last-child {
   margin-bottom: 0;
@@ -74,16 +74,16 @@ h2 {
 }
 .primary {
   font-weight: 700;
-  font-size: 9.6pt;
+  font-size: 9.8pt;
   color: #0f172a;
 }
 .meta {
-  font-size: 8.8pt;
+  font-size: 8.9pt;
   color: #374151;
   white-space: nowrap;
 }
 .subrow {
-  font-size: 8.9pt;
+  font-size: 9.1pt;
   margin-top: 0.5pt;
   color: #1f2937;
 }
@@ -99,15 +99,15 @@ ul {
   padding-left: 13pt;
 }
 li {
-  margin-bottom: 2.8pt;
+  margin-bottom: 3pt;
   text-wrap: pretty;
 }
 li:last-child {
   margin-bottom: 0;
 }
 .skills-row {
-  margin-bottom: 2pt;
-  font-size: 8.8pt;
+  margin-bottom: 2.2pt;
+  font-size: 9.0pt;
   text-wrap: pretty;
 }
 .skills-label {

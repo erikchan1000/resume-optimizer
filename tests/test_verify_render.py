@@ -389,3 +389,24 @@ def test_render_omits_per_role_tech_stack_subtitles(tmp_path: Path) -> None:
     texts = [p.text for p in doc.paragraphs]
     assert role in texts
     assert not any(f"{role} |" in t for t in texts)
+
+
+def test_verify_pdf_layout_does_not_flag_short_role_title_as_orphan(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "role_header.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((36, 48), "Chartflow | Rowland Heights, CA", fontsize=10)
+    page.insert_text((490, 48), "Apr 2026 - Present", fontsize=9)
+    page.insert_text((36, 62), "Co-Founder & CTO", fontsize=9)
+    filler = (
+        "• Engineered distributed Go microservices and PostgreSQL pipelines "
+        "processing 600,000+ daily requests with automated CI verification."
+    )
+    page.insert_text((36, 90), filler, fontsize=10)
+    page.insert_text((36, 700), filler, fontsize=10)
+    doc.save(str(pdf_path))
+    doc.close()
+
+    report = verify_pdf_layout(pdf_path, tmp_path / "role_header.png", allow_orphans=False)
+    assert report.ok, report.errors
+    assert "Co-Founder & CTO" not in report.orphan_lines

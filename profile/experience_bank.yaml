@@ -53,6 +53,10 @@ experience:
         text: Engineered a zero-PHI Go billing engine with an AOT CEL-compiled bitemporal RuleGraph, KMS-signed hot-reload gRPC bundles, and a self-healing denial loop guarded by an FCA firewall and mutation evals.
         tags: [go, grpc, cel, compiler, bitemporal, billing, security, kms, evals, backend]
         metrics: []
+      - id: exp-chartflow-6
+        text: Shipped a real-time clinical streaming gateway on Cloud Run (WebSockets, Redis) powering Next.js web and mobile clinical apps across 84 production deploys.
+        tags: [realtime, streaming, websockets, redis, cloud-run, gcp, nextjs, fullstack, ci-cd]
+        metrics: ["84"]
 
   - id: exp-stackline
     company: Stackline
