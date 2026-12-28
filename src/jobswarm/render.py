@@ -15,7 +15,7 @@ from jobswarm.verify import verify_pdf_layout
 RESUME_CSS = """
 @page {
   size: letter;
-  margin: 0.38in 0.40in;
+  margin: 0.28in 0.34in;
 }
 * {
   box-sizing: border-box;
@@ -24,9 +24,9 @@ body {
   margin: 0;
   padding: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
-  font-size: 9.5pt;
-  line-height: 1.44;
-  color: #111827;
+  font-size: 10.2pt;
+  line-height: 1.42;
+  color: #000000;
 }
 a {
   color: #1d4ed8;
@@ -34,34 +34,35 @@ a {
 }
 header {
   text-align: center;
-  margin-bottom: 7pt;
+  margin-bottom: 8pt;
 }
 h1 {
   margin: 0 0 3pt 0;
-  font-size: 18pt;
+  font-size: 24pt;
   font-weight: 700;
-  letter-spacing: 0.3pt;
-  color: #0f172a;
+  letter-spacing: 0.2pt;
+  line-height: 1.1;
+  color: #000000;
 }
 .contact {
-  font-size: 8.8pt;
-  color: #374151;
+  font-size: 9.5pt;
+  color: #000000;
 }
 section {
-  margin-top: 11.5pt;
+  margin-top: 11pt;
 }
 h2 {
-  margin: 0 0 4pt 0;
-  padding-bottom: 1.5pt;
-  font-size: 9.8pt;
+  margin: 0 0 5pt 0;
+  padding-bottom: 2pt;
+  font-size: 10.6pt;
   font-weight: 700;
-  letter-spacing: 0.7pt;
+  letter-spacing: 0.4pt;
   text-transform: uppercase;
-  border-bottom: 1pt solid #1f2937;
-  color: #0f172a;
+  border-bottom: 1.1pt solid #000000;
+  color: #000000;
 }
 .entry {
-  margin-bottom: 9pt;
+  margin-bottom: 9.5pt;
 }
 .entry:last-child {
   margin-bottom: 0;
@@ -74,41 +75,51 @@ h2 {
 }
 .primary {
   font-weight: 700;
-  font-size: 9.8pt;
-  color: #0f172a;
+  font-size: 10.3pt;
+  color: #000000;
+}
+.loc {
+  font-weight: 400;
+  font-size: 10.0pt;
+  color: #000000;
 }
 .meta {
-  font-size: 8.9pt;
-  color: #374151;
+  font-weight: 700;
+  font-size: 9.9pt;
+  color: #000000;
   white-space: nowrap;
 }
 .subrow {
-  font-size: 9.1pt;
+  font-size: 9.8pt;
   margin-top: 0.5pt;
-  color: #1f2937;
+  color: #000000;
 }
 .role {
-  font-style: italic;
-  font-weight: 600;
+  font-style: normal;
+  font-weight: 700;
 }
 .stack {
-  color: #4b5563;
+  color: #111111;
 }
 ul {
-  margin: 2.5pt 0 0 0;
-  padding-left: 13pt;
+  margin: 3.2pt 0 0 0;
+  padding-left: 14pt;
 }
 li {
-  margin-bottom: 4.5pt;
+  margin-bottom: 5.0pt;
   text-wrap: pretty;
 }
 li:last-child {
   margin-bottom: 0;
 }
 .skills-row {
-  margin-bottom: 2.2pt;
-  font-size: 9.0pt;
+  margin-bottom: 3.4pt;
+  font-size: 9.8pt;
+  line-height: 1.41;
   text-wrap: pretty;
+}
+.skills-row:last-child {
+  margin-bottom: 0;
 }
 .skills-label {
   font-weight: 700;
@@ -138,7 +149,7 @@ def render_resume_html(resume: TailoredResume) -> str:
             f"""
             <div class="entry">
               <div class="row">
-                <div class="primary">{_esc(exp.company)} <span class="meta">| {_esc(exp.location)}</span></div>
+                <div class="primary">{_esc(exp.company)} <span class="loc">| {_esc(exp.location)}</span></div>
                 <div class="meta">{_esc(exp.dates)}</div>
               </div>
               <div class="subrow">
@@ -179,7 +190,7 @@ def render_resume_html(resume: TailoredResume) -> str:
     edu_blocks = []
     for edu in resume.education:
         parts = [p for p in [edu.degree, f"GPA: {edu.gpa}" if edu.gpa else None] if p]
-        meta_part = f' <span class="meta">| {_esc(" | ".join(parts))}</span>' if parts else ""
+        meta_part = f' <span class="primary">| {_esc(" | ".join(parts))}</span>' if parts else ""
         edu_blocks.append(
             f"""
             <div class="entry">
@@ -259,15 +270,15 @@ def render_resume_docx(resume: TailoredResume, out_path: Path) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc = Document()
     for section in doc.sections:
-        section.top_margin = Inches(0.45)
-        section.bottom_margin = Inches(0.45)
-        section.left_margin = Inches(0.55)
-        section.right_margin = Inches(0.55)
+        section.top_margin = Inches(0.30)
+        section.bottom_margin = Inches(0.30)
+        section.left_margin = Inches(0.36)
+        section.right_margin = Inches(0.36)
 
     p_name = doc.add_paragraph()
     run = p_name.add_run(resume.contact.name)
     run.bold = True
-    run.font.size = Pt(15)
+    run.font.size = Pt(20)
 
     contact_line = " | ".join(
         x
@@ -297,8 +308,8 @@ def render_resume_docx(resume: TailoredResume, out_path: Path) -> Path:
         r.bold = True
         r.font.size = Pt(9.5)
         p2 = doc.add_paragraph(exp.role)
-        p2.runs[0].italic = True
-        p2.runs[0].font.size = Pt(9)
+        p2.runs[0].bold = True
+        p2.runs[0].font.size = Pt(9.5)
         for b in exp.bullets:
             pb = doc.add_paragraph(b.text, style="List Bullet")
             pb.runs[0].font.size = Pt(9)
