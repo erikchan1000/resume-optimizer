@@ -15,7 +15,7 @@ from jobswarm.verify import verify_pdf_layout
 RESUME_CSS = """
 @page {
   size: letter;
-  margin: 0.36in 0.42in;
+  margin: 0.38in 0.40in;
 }
 * {
   box-sizing: border-box;
@@ -24,8 +24,8 @@ body {
   margin: 0;
   padding: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
-  font-size: 9.7pt;
-  line-height: 1.37;
+  font-size: 9.5pt;
+  line-height: 1.44;
   color: #111827;
 }
 a {
@@ -48,7 +48,7 @@ h1 {
   color: #374151;
 }
 section {
-  margin-top: 9.5pt;
+  margin-top: 11.5pt;
 }
 h2 {
   margin: 0 0 4pt 0;
@@ -61,7 +61,7 @@ h2 {
   color: #0f172a;
 }
 .entry {
-  margin-bottom: 7.5pt;
+  margin-bottom: 9pt;
 }
 .entry:last-child {
   margin-bottom: 0;
@@ -99,7 +99,7 @@ ul {
   padding-left: 13pt;
 }
 li {
-  margin-bottom: 3pt;
+  margin-bottom: 4.5pt;
   text-wrap: pretty;
 }
 li:last-child {

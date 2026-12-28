@@ -76,11 +76,11 @@ experience:
         tags: [browser-automation, chrome, xstate, state-machine, reliability, scraping]
         metrics: []
       - id: exp-stackline-2
-        text: Built a distributed server-side checkout-as-a-service platform supporting high-volume order processing for enterprise clients.
+        text: Built a distributed server-side checkout-as-a-service platform handling high-volume enterprise order processing.
         tags: [distributed-systems, backend, checkout, payments, ecommerce, architecture]
         metrics: []
       - id: exp-stackline-3
-        text: Architected a time-zone-aware scheduling microservice for Amazon Ads campaigns in Go and TypeScript to automate campaign operations.
+        text: Architected a time-zone-aware Go and TypeScript microservice automating Amazon Ads campaign scheduling.
         tags: [go, typescript, microservices, scheduling, automation, ads, backend]
         metrics: []
       - id: exp-stackline-4
@@ -102,7 +102,7 @@ experience:
       - scikit-learn
     bullets:
       - id: exp-breaking-1
-        text: Built production ML pipelines processing large-scale audio tracks daily using Wav2Vec and BERT, improving content classification accuracy.
+        text: Built production ML pipelines processing large-scale daily audio tracks with Wav2Vec and BERT to boost accuracy.
         tags: [ml, python, pytorch, tensorflow, nlp, audio, data-pipelines, founding-engineer]
         metrics: []
 
@@ -127,7 +127,7 @@ experience:
         tags: [nextjs, typescript, frontend, fintech, banking, biotech, observability, enterprise]
         metrics: []
       - id: exp-eden-2
-        text: Built a reusable TypeScript UI component library adopted across multiple enterprise projects to accelerate frontend development.
+        text: Built a reusable TypeScript UI component library across enterprise projects to accelerate frontend delivery.
         tags: [typescript, design-systems, frontend, react, component-library, developer-experience]
         metrics: []
 
@@ -157,17 +157,17 @@ skills:
     - Redis
     - AWS
     - Git
+    - REST APIs
+    - Playwright
   "Frameworks & AI Systems":
     - Fastify
     - Node.js
     - Next.js
     - React
     - React Native
-    - Playwright
     - Vertex AI
     - MCP
     - LLM Evals
-    - REST APIs
     - PyTorch
     - TensorFlow
 
