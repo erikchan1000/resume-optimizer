@@ -88,6 +88,7 @@ class EmploymentAnswers(StrictModel):
 
 
 class WorkAuthAnswers(StrictModel):
+    us_citizen: bool | None = None
     authorized_in_us: bool | None = None
     requires_sponsorship: bool | None = None
     willing_to_relocate: bool | None = None

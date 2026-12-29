@@ -338,10 +338,10 @@ TOOLS_CATALOG: list[dict[str, Any]] = [
     {
         "name": "jobswarm_set_application_answers",
         "description": (
-            "Validate and atomically save candidate ATS form defaults (work_authorization.authorized_in_us, "
-            "work_authorization.requires_sponsorship, work_authorization.willing_to_relocate, "
-            "identity.passport_country, legal.non_compete, legal.arbitration_agreement, etc.) "
-            "into profile/application_answers.yaml."
+            "Validate and atomically save candidate ATS form defaults (work_authorization.us_citizen, "
+            "work_authorization.authorized_in_us, work_authorization.requires_sponsorship, "
+            "work_authorization.willing_to_relocate, identity.passport_country, legal.non_compete, "
+            "legal.arbitration_agreement, etc.) into profile/application_answers.yaml."
         ),
         "inputSchema": _obj_schema(
             {

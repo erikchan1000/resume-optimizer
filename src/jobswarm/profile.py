@@ -19,6 +19,15 @@ from jobswarm.models import (
 
 ONBOARDING_APPLICATION_QUESTIONS: tuple[dict[str, Any], ...] = (
     {
+        "field": "work_authorization.us_citizen",
+        "section": "work_authorization",
+        "key": "us_citizen",
+        "value_type": "boolean",
+        "required_for_onboarding": True,
+        "question": "Are you a United States citizen (and therefore a U.S. Person under ITAR/EAR export controls)?",
+        "help": "Used for U.S. citizenship, U.S. Person (ITAR/EAR), FedRAMP, CJIS, and work-authorization status dropdowns.",
+    },
+    {
         "field": "work_authorization.authorized_in_us",
         "section": "work_authorization",
         "key": "authorized_in_us",

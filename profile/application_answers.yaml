@@ -29,6 +29,7 @@ employment:
 
 work_authorization:
   # Fill these explicitly before running live ATS submissions.
+  us_citizen: true
   authorized_in_us: true
   requires_sponsorship: false
   willing_to_relocate: true

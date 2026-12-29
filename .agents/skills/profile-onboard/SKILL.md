@@ -15,7 +15,7 @@ description: >-
 Give tailoring and ATS screening-question agents grounded, high-signal candidate stories, positioning, verified engineering achievements, and explicit work-authorization/legal disclosure defaults—while preserving strict truth caveats, fail-closed safety brakes, and Senior-only IC filtering.
 
 ## Canonical Sources
-- `profile/application_answers.yaml` — Deterministic ATS form profile covering identity (including `passport_country`), `work_authorization` (`authorized_in_us`, `requires_sponsorship`, `willing_to_relocate`), compensation, voluntary EEO, and `legal` disclosures (`non_compete`, `arbitration_agreement`, optional `finra_oba`, `government_official`).
+- `profile/application_answers.yaml` — Deterministic ATS form profile covering identity (including `passport_country`), `work_authorization` (`us_citizen`, `authorized_in_us`, `requires_sponsorship`, `willing_to_relocate`), compensation, voluntary EEO, and `legal` disclosures (`non_compete`, `arbitration_agreement`, optional `finra_oba`, `government_official`).
 - `profile/candidate_context.yaml` — Canonical seed for 12 personal-discovery rubric prompts (`candidate_context_prompts`) and 8 verified engineering achievements (`candidate_achievements`).
 - `profile/targeting.yaml` — Senior-only baseline Scope Gate rules (`staff`, `principal`, `distinguished`, `fellow`, `senior staff`, `sr. staff` excluded by default).
 
@@ -35,6 +35,7 @@ python3 -m jobswarm context-show
 Before running live ATS submissions, interview the candidate on every item in `missing_onboarding_answers` (or via MCP `jobswarm_onboarding_next`) and persist explicit values with `profile-set` (or MCP `jobswarm_set_application_answers`):
 ```bash
 python3 -m jobswarm profile-set \
+  --field work_authorization.us_citizen=true \
   --field work_authorization.authorized_in_us=true \
   --field work_authorization.requires_sponsorship=false \
   --field work_authorization.willing_to_relocate=true \

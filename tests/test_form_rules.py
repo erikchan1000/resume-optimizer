@@ -11,6 +11,7 @@ from jobswarm.form_rules import (
     is_location_text_prompt,
     pick_eeo_option,
     pick_sponsorship_option,
+    pick_us_citizen_option,
     pick_work_auth_option,
     select_job_locations,
     verify_ashby_confirmation,
@@ -67,6 +68,8 @@ class TestWorkAuthClassificationAndPolarity:
         [
             "Are you legally authorized to work in the US without sponsorship?",
             "Are you legally authorized to work in the United States without requiring visa sponsorship now or in the future?",
+            "Are you legally authorized to work in the United States without the need for current or future visa sponsorship?*",
+            "Are you legally authorized to work in the country for this position without requiring employer-sponsored work authorization?*",
             "Are you eligible to work in the US without company sponsorship?",
             "Are you legally authorized to work in the US and will not require sponsorship?",
         ],
@@ -83,10 +86,119 @@ class TestWorkAuthClassificationAndPolarity:
             "Are you legally work authorized to work in the US?*",
             "Are you currently authorized to work in the U.S.?*",
             "Will you be legally authorized to work in the country in which you will be based for this role by your anticipated employment start date?",
+            # Real receipt regressions: incidental 'visa' / 'immigration' inside work-auth prompts
+            "Are you currently legally authorized to work in the country in which this job is based (e.g. you are a citizen, you have a visa, etc.)?*",
+            "Are you currently authorized to work in the United States, either as a U.S. citizen, permanent resident, or on a transferable TN visa?",
+            "Are you presently authorized under U.S. immigration laws to work in the United States?*",
+            "What is your current legal working status in the United States?",
         ],
     )
     def test_pure_work_authorization(self, label: str) -> None:
         assert classify_work_auth_question(label) == "work_authorization"
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "Are you a U.S. Citizen? *",
+            "US Citizen?",
+            "Citizenship Status",
+            "Nationality",
+            "ITAR Requirements",
+            "EXPORT COMPLIANCE*",
+            "For export-control purposes, do you meet the definition of a U.S. person under the International Traffic in Arms Regulations (ITAR)?",
+            "This role requires U.S. citizenship or lawful permanent resident status due to CJIS requirements. Do you meet this requirement?*",
+            "This role involves working on FedRamp. To access FedRamp authorized systems, US citizenship is required. Do you meet this qualification?",
+            # Real receipt regressions: helper notes mentioning 'visa' / 'sponsorship' MUST NOT invert U.S. Person to sponsorship
+            "Are you a U.S. Person (U.S. Citizen, National, Lawful Permanent Resident, Refugee, or Asylee), and can you provide documentation establishing U.S. Person status upon hire? Please note: Candidates who require visa sponsorship (e.g. H-1B, F-1, O-1, L-1, etc.) are not U.S. Persons.*",
+            "We have a requirement for US personhood (a US citizen, a US national, or a Green Card holder). Do you meet that requirement? (Please note: Visa holders do not meet this requirement and should select “No.”)*",
+        ],
+    )
+    def test_us_citizenship_and_export_control(self, label: str) -> None:
+        assert classify_work_auth_question(label) == "us_citizenship"
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "Is your most recent country of citizenship one of the following countries: Cuba, Iran, North Korea (DPRK), or Syria?*",
+            "OFAC: Please indicate whether you are either a citizen or lawful permanent resident of any of the following countries: Cuba, Crimea, Iran, North Korea, Russia, Syria or Sudan.*",
+            "Asana is seeking the below information for the exclusive and limited purpose of complying with U.S. export control laws... Are you a citizen or legal permanent resident of Cuba, Iran, North Korea, Syria or Ukraine (Crimea region)?*",
+        ],
+    )
+    def test_ofac_sanctioned_country_citizenship_isolated(self, label: str) -> None:
+        assert classify_work_auth_question(label) == "sanctioned_country_citizenship"
+
+    def test_relativity_sponsorship_with_itar_note_stays_sponsorship(self) -> None:
+        label = (
+            "Will you now or in the future require employment visa sponsorship "
+            "(e.g., H-1B, H-4, TN, OPT, CPT etc.)? **If you are currently on OPT, CPT, "
+            "H-4 Visa you do NOT qualify as a U.S Person status as defined by ITAR***"
+        )
+        assert classify_work_auth_question(label) == "sponsorship"
+
+    def test_deemed_export_affect_is_not_us_citizenship(self) -> None:
+        label = "Does the deemed export rule affect your employment by Everpure?*"
+        assert classify_work_auth_question(label) == "other"
+
+    def test_pick_us_citizen_option(self) -> None:
+        assert pick_us_citizen_option(["Yes", "No"], us_citizen=True) == "Yes"
+        assert (
+            pick_us_citizen_option(
+                [
+                    "Yes, I am a US person (a US citizen, a US national, or a Green Card holder).",
+                    "No, I am not a US person (not a US citizen, not a US national, and not a Green Card holder).",
+                ],
+                us_citizen=True,
+            )
+            == "Yes, I am a US person (a US citizen, a US national, or a Green Card holder)."
+        )
+        assert (
+            pick_us_citizen_option(
+                [
+                    "Lawful Permanent Resident (Green Card)",
+                    "A United States citizen or national",
+                    "Foreign national requiring export license",
+                ],
+                us_citizen=True,
+            )
+            == "A United States citizen or national"
+        )
+        assert (
+            pick_us_citizen_option(
+                [
+                    "I am a U.S. person – this includes any individual who is a citizen of the United States...",
+                    "I am not a U.S. person",
+                ],
+                us_citizen=True,
+            )
+            == "I am a U.S. person – this includes any individual who is a citizen of the United States..."
+        )
+        assert pick_us_citizen_option(["Yes", "No"], us_citizen=False) == "No"
+
+    def test_pick_work_auth_prefers_us_citizen_and_rejects_miris_require_support(self) -> None:
+        assert (
+            pick_work_auth_option(
+                ["Authorized to work (OPT/CPT)", "Permanent Resident", "US Citizen"],
+                authorized_in_us=True,
+            )
+            == "US Citizen"
+        )
+        assert (
+            pick_sponsorship_option(
+                [
+                    "No, I require support now",
+                    "No visa required (e.g. US Citizen, Green Card holder)",
+                ],
+                requires_sponsorship=False,
+            )
+            == "No visa required (e.g. US Citizen, Green Card holder)"
+        )
+        assert (
+            pick_sponsorship_option(
+                ["No, I require support now"],
+                requires_sponsorship=False,
+            )
+            is None
+        )
 
     def test_pick_sponsorship_false_never_selects_yes(self) -> None:
         airbnb_options = [

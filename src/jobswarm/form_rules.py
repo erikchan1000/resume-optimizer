@@ -19,6 +19,8 @@ WorkAuthKind = Literal[
     "sponsorship",
     "work_authorization",
     "combined_auth_and_sponsorship",
+    "us_citizenship",
+    "sanctioned_country_citizenship",
     "other",
 ]
 TextLocationKind = Literal[
@@ -63,18 +65,30 @@ _VALID_EEO_KINDS: frozenset[str] = frozenset(
 _WHITESPACE_RE = re.compile(r"\s+")
 _PUNCT_STRIP_CHARS = " \t\n\r*.:;,!?()[]\"'"
 
-_SPONSORSHIP_INTENT_RE = re.compile(
+_SPONSORSHIP_EXPLICIT_RE = re.compile(
     r"(?:"
     r"\bsponso?r"
     r"|\bsponorship\b"
-    r"|\bvisa\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_VISA_IMMIGRATION_RE = re.compile(
+    r"(?:"
+    r"\bvisa\b"
     r"|\bimmigration\b"
     r"|\bh-?1b\b"
     r"|\bwork\s+permit\b"
     r"|\bopt\s+or\s+h-?4\b"
     r"|\bstem\s+opt\b"
     r"|\bf-?1\s+(?:visa|opt|status|cpt)\b"
+    r"|\boptional\s+practical\s+training\b"
     r")",
+    re.IGNORECASE,
+)
+
+_SPONSORSHIP_NEED_VERB_RE = re.compile(
+    r"\b(?:require\w*|need\w*|petition\w*|file\b|filing\b|transfer\b|support\w*|obtain\w*|apply\s+for)\b",
     re.IGNORECASE,
 )
 
@@ -82,21 +96,62 @@ _WORK_AUTH_INTENT_RE = re.compile(
     r"(?:"
     r"\bwork\s+authori[sz]ation\b"
     r"|\bwork\s+authori[sz]ed\b"
-    r"|\bauthori[sz]ed\s+to\s+work\b"
+    r"|\bauthori[sz]ed\b(?:\s+[\w.'-]+){0,6}\s+to\s+work\b"
     r"|\bauthori[sz]ed\s+(?:for|to)\s+employment\b"
     r"|\bemployment\s+eligibility\b"
     r"|\beligible\s+to\s+work\b"
     r"|\bright\s+to\s+work\b"
+    r"|\bworking\s+status\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_SANCTIONED_COUNTRY_RE = re.compile(
+    r"(?:"
+    r"\bofac\b"
+    r"|\b(?:cuba|iran|north\s+korea|dprk|syria|crimea)\b"
+    r"|\bembargoed\s+countr"
+    r"|\bsanctioned\s+countr"
+    r")",
+    re.IGNORECASE,
+)
+
+_DEEMED_EXPORT_AFFECT_RE = re.compile(
+    r"\bdeemed\s+export\s+rule\s+affect\b",
+    re.IGNORECASE,
+)
+
+_US_CITIZENSHIP_INTENT_RE = re.compile(
+    r"(?:"
+    r"\bu\.?s\.?\s+citizen(?:ship|s)?\b"
+    r"|\bunited\s+states\s+citizen(?:ship|s)?\b"
+    r"|\bu\.?s\.?\s+person(?:hood|s)?\b"
+    r"|\bexport\s+(?:control|compliance)\b"
+    r"|\bitar\b"
+    r"|\bexport\s+administration\s+regulations\b"
+    r"|\bfedramp\b"
+    r"|\bcjis\b"
+    r"|^\s*citizenship\s+status\s*\*?\s*$"
+    r"|^\s*nationality\s*\*?\s*$"
     r")",
     re.IGNORECASE,
 )
 
 _COMBINED_WITHOUT_SPONSORSHIP_RE = re.compile(
     r"(?:"
-    r"\bwithout\s+(?:\w+\s+){0,5}(?:sponso?r\w*|sponorship|visa\w*|immigration\w*|work\s+permit)\b"
+    r"\bwithout\s+(?:[\w'-]+\s+){0,10}(?:[\w'-]*sponso?r\w*|sponorship|visa\w*|immigration\w*|work\s+permit)\b"
     r"|\band\s+(?:do|will)\s+not\s+(?:now\s+or\s+in\s+the\s+future\s+)?(?:require|need)\s+"
-    r"(?:\w+\s+){0,5}(?:sponso?r\w*|sponorship|visa\w*|immigration\w*|work\s+permit)\b"
+    r"(?:[\w'-]+\s+){0,10}(?:[\w'-]*sponso?r\w*|sponorship|visa\w*|immigration\w*|work\s+permit)\b"
     r")",
+    re.IGNORECASE,
+)
+
+_PAREN_EXAMPLE_RE = re.compile(
+    r"\(\s*(?:e\.?\s*g\.?|for\s+example|i\.?\s*e\.?)\b[^)]*\)",
+    re.IGNORECASE,
+)
+_TRAILING_NOTE_RE = re.compile(
+    r"(?:\(\s*)?(?:please\s+note|note\s*:|\*\*if\s+you\s+are\s+currently\b)[\s\S]*$",
     re.IGNORECASE,
 )
 
@@ -115,7 +170,7 @@ _NEGATED_REQUIRE_SUFFIX_RE = re.compile(
 )
 _POSITIVE_REQUIRE_SPONSORSHIP_RE = re.compile(
     r"(?:"
-    r"\b(?:requires?|requiring|needs?|needing)\b(?:(?![.,;!?]|\bbut\b|\bhowever\b).){0,40}?\b(?:sponso?r\w*|sponorship|visa|immigration|work\s+permit)\b"
+    r"\b(?:requires?|requiring|needs?|needing)\b(?:(?![.,;!?]|\bbut\b|\bhowever\b).){0,40}?\b(?:sponso?r\w*|sponorship|visa|immigration|work\s+permit|support|transfer|eor)\b"
     r"|\bwith\s+(?:(?!no\b|not\b)\w+\s+){0,2}(?:sponso?r\w*|sponorship|visa|immigration)\b"
     r")",
     re.IGNORECASE,
@@ -125,22 +180,50 @@ _NEGATIVE_SPONSORSHIP_PHRASE_RE = re.compile(
     r"\bi\s+(?:do\s+not|don['’]?t|will\s+not|won['’]?t)\s+(?:now\s+|currently\s+)?(?:require|need)\b"
     r"|\b(?:do\s+not|don['’]?t|will\s+not|won['’]?t|does\s+not|doesn['’]?t)\s+(?:now\s+|currently\s+)?(?:require|need)\b"
     r"|\bnot\s+require\s+(?:\w+\s+){0,3}(?:sponso?r\w*|sponorship|visa|immigration)\b"
-    r"|\bno\s+(?:visa\s+|immigration\s+|company\s+|employer\s+)?(?:sponso?r\w*|sponorship)\b"
+    r"|\bno\s+(?:visa\s+|immigration\s+|company\s+|employer\s+)?(?:sponso?r\w*|sponorship|visa\s+required)\b"
+    r"|\bno\s+visa\s+required\b"
     r"|\bwithout\s+(?:\w+\s+){0,3}(?:sponso?r\w*|sponorship|visa|immigration)\b"
     r")",
     re.IGNORECASE,
 )
 
 _AUTH_NEGATIVE_START_RE = re.compile(
-    r"^(?:no\b|n$|false\b|i\s+am\s+not\b|not\s+authori[sz]ed\b|not\s+eligible\b)",
+    r"^(?:no\b|n$|false\b|i\s+am\s+not\b|not\s+authori[sz]ed\b|not\s+eligible\b|not\s+a\s+u\.?s\.?\b)",
     re.IGNORECASE,
 )
 _AUTH_POSITIVE_WORD_RE = re.compile(
-    r"(?:\bauthori[sz]ed\b|\beligible\s+to\s+work\b|\bwithout\s+sponso?r\w*|\bno\s+restriction\w*|\bunrestricted\b)",
+    r"(?:\bauthori[sz]ed\b|\beligible\s+to\s+work\b|\bwithout\s+sponso?r\w*|\bno\s+restriction\w*|\bunrestricted\b|\bu\.?s\.?\s+citizen\b|\bunited\s+states\s+citizen\b|\bcitizen\s*/\s*permanent\s+resident\b)",
     re.IGNORECASE,
 )
 _AUTH_NEGATIVE_PHRASE_RE = re.compile(
-    r"(?:\bnot\s+authori[sz]ed\b|\bnot\s+eligible\b|\bi\s+am\s+not\s+authori[sz]ed\b|\bdo\s+not\s+have\s+work\s+authori[sz]ation\b)",
+    r"(?:\bnot\s+authori[sz]ed\b|\bnot\s+eligible\b|\bi\s+am\s+not\s+authori[sz]ed\b|\bdo\s+not\s+have\s+work\s+authori[sz]ation\b|\bnot\s+a\s+u\.?s\.?\s+(?:citizen|person)\b)",
+    re.IGNORECASE,
+)
+
+_CITIZEN_EXACT_POSITIVE_RE = re.compile(
+    r"(?:"
+    r"\bu\.?s\.?\s+citizen\b"
+    r"|\bunited\s+states\s+citizen\b"
+    r")",
+    re.IGNORECASE,
+)
+_CITIZEN_BROAD_POSITIVE_RE = re.compile(
+    r"(?:"
+    r"\bu\.?s\.?\s+person\b"
+    r"|\bcitizen\s*/\s*permanent\s+resident\b"
+    r"|\bcitizen\s+or\s+(?:lawful\s+)?permanent\s+resident\b"
+    r"|\bcitizen\s+or\s+national\b"
+    r")",
+    re.IGNORECASE,
+)
+_CITIZEN_NEGATIVE_PHRASE_RE = re.compile(
+    r"(?:"
+    r"\bnot\s+(?:a\s+)?(?:u\.?s\.?|united\s+states)\s+(?:citizen|person|national)\b"
+    r"|\bi\s+am\s+not\s+(?:a\s+)?(?:u\.?s\.?|united\s+states)\s+(?:citizen|person)\b"
+    r"|\bnon[\s-]?u\.?s\.?\s+(?:citizen|person)\b"
+    r"|\bforeign\s+(?:national|person)\b"
+    r"|\bdo\s+not\s+meet\b"
+    r")",
     re.IGNORECASE,
 )
 
@@ -375,26 +458,50 @@ _WORK_AUTH_ATTESTATION_RE = re.compile(
 )
 
 
-def classify_work_auth_question(label: str) -> WorkAuthKind:
-    """Classify a work-authorization / sponsorship question with safe polarity.
+def _strip_explanatory_notes(text: str) -> str:
+    """Strip trailing 'Please note:' helper notes and parenthetical '(e.g., ...)' lists."""
+    note_match = _TRAILING_NOTE_RE.search(text)
+    if note_match is not None and note_match.start() >= 20:
+        text = text[: note_match.start()].strip()
+    return _PAREN_EXAMPLE_RE.sub(" ", text).strip()
 
-    Sponsorship/visa/immigration intent is ALWAYS evaluated before generic
-    work-authorization phrasing so prompts like "require sponsorship for work
-    authorization?" never invert to ``work_authorization``.
+
+def classify_work_auth_question(label: str) -> WorkAuthKind:
+    """Classify a work-authorization / sponsorship / U.S. citizenship question safely.
+
+    - OFAC / sanctioned-country citizenship questions are isolated first so they
+      never invert to ``us_citizenship``.
+    - Trailing helper notes ('Please note: ...') and parenthetical '(e.g. ...)'
+      lists are stripped before intent detection so incidental words like 'visa'
+      or 'immigration' never invert U.S. Person or work-authorization prompts.
+    - Explicit sponsorship intent is evaluated before generic work authorization
+      so prompts like 'require sponsorship for work authorization?' stay
+      ``sponsorship``.
     """
     text = _norm(label)
     if not text:
         return "other"
     if _WORK_AUTH_ATTESTATION_RE.search(text) is not None:
         return "other"
+    if _DEEMED_EXPORT_AFFECT_RE.search(text) is not None:
+        return "other"
+    if _SANCTIONED_COUNTRY_RE.search(text) is not None:
+        return "sanctioned_country_citizenship"
 
-    has_auth = _WORK_AUTH_INTENT_RE.search(text) is not None
-    has_sponsorship = _SPONSORSHIP_INTENT_RE.search(text) is not None
+    primary = _strip_explanatory_notes(text)
+    has_auth = _WORK_AUTH_INTENT_RE.search(primary) is not None
+    has_explicit_sponsorship = _SPONSORSHIP_EXPLICIT_RE.search(primary) is not None
+    has_visa_or_immig = _VISA_IMMIGRATION_RE.search(primary) is not None
+    has_sponsorship = has_explicit_sponsorship or (
+        has_visa_or_immig and (not has_auth or _SPONSORSHIP_NEED_VERB_RE.search(primary) is not None)
+    )
 
-    if has_auth and _COMBINED_WITHOUT_SPONSORSHIP_RE.search(text) is not None:
+    if has_auth and _COMBINED_WITHOUT_SPONSORSHIP_RE.search(primary) is not None:
         return "combined_auth_and_sponsorship"
     if has_sponsorship:
         return "sponsorship"
+    if _US_CITIZENSHIP_INTENT_RE.search(primary) is not None and not has_auth:
+        return "us_citizenship"
     if has_auth:
         return "work_authorization"
     return "other"
@@ -485,6 +592,9 @@ def pick_work_auth_option(options: list[str], authorized_in_us: bool) -> str | N
             if re.match(r"^yes(?:\s*[,.\-:—]|\s|$)", norm) is not None:
                 return opt
         for opt, norm in safe:
+            if _CITIZEN_EXACT_POSITIVE_RE.search(norm) is not None:
+                return opt
+        for opt, norm in safe:
             if _AUTH_POSITIVE_WORD_RE.search(norm) is not None:
                 return opt
         return None
@@ -500,6 +610,64 @@ def pick_work_auth_option(options: list[str], authorized_in_us: bool) -> str | N
             return opt
     for opt, norm in safe_no:
         if _AUTH_NEGATIVE_PHRASE_RE.search(norm) is not None:
+            return opt
+    for opt, norm in safe_no:
+        if re.match(r"^no(?:\s*[,.\-:—]|\s|$)", norm) is not None:
+            return opt
+    return None
+
+
+def pick_us_citizen_option(options: list[str], us_citizen: bool) -> str | None:
+    """Select the unambiguous U.S. Citizen / U.S. Person option matching ``us_citizen``.
+
+    When ``us_citizen`` is ``True``, prefers explicit U.S. Citizen options over
+    broader U.S. Person / LPR options, and rejects any negated option (e.g.
+    'No, I am not a US person') or sponsorship-requiring option.
+    """
+    cleaned = [(opt, _norm(opt)) for opt in options if opt.strip()]
+    if not cleaned:
+        return None
+
+    if us_citizen:
+        safe = [
+            (opt, norm)
+            for opt, norm in cleaned
+            if not _AUTH_NEGATIVE_START_RE.search(norm)
+            and _CITIZEN_NEGATIVE_PHRASE_RE.search(norm) is None
+            and not _is_affirming_sponsorship(norm)
+        ]
+        for opt, norm in safe:
+            if _CITIZEN_EXACT_POSITIVE_RE.search(norm) is not None and "permanent resident" not in norm and "green card" not in norm:
+                return opt
+        for opt, norm in safe:
+            if _CITIZEN_EXACT_POSITIVE_RE.search(norm) is not None:
+                return opt
+        for opt, norm in safe:
+            if _CITIZEN_BROAD_POSITIVE_RE.search(norm) is not None:
+                return opt
+        for opt, norm in safe:
+            if _strip_edge(norm) == "yes":
+                return opt
+        for opt, norm in safe:
+            if re.match(r"^yes(?:\s*[,.\-:—]|\s|$)", norm) is not None:
+                return opt
+        return None
+
+    safe_no = [
+        (opt, norm)
+        for opt, norm in cleaned
+        if not _SPONSORSHIP_AFFIRMATIVE_START_RE.search(norm)
+        and (
+            _CITIZEN_NEGATIVE_PHRASE_RE.search(norm) is not None
+            or _strip_edge(norm) == "no"
+            or re.match(r"^no(?:\s*[,.\-:—]|\s|$)", norm) is not None
+        )
+    ]
+    for opt, norm in safe_no:
+        if _strip_edge(norm) == "no":
+            return opt
+    for opt, norm in safe_no:
+        if _CITIZEN_NEGATIVE_PHRASE_RE.search(norm) is not None:
             return opt
     for opt, norm in safe_no:
         if re.match(r"^no(?:\s*[,.\-:—]|\s|$)", norm) is not None:
@@ -816,6 +984,7 @@ def detect_unprofiled_or_legal_blocker(
             for sec, key in (
                 ("identity", "passport_country"),
                 ("identity", "citizenship"),
+                ("work_authorization", "us_citizen"),
                 ("work_authorization", "passport_country"),
                 ("work_authorization", "citizenship"),
             )
