@@ -196,6 +196,72 @@ def _profile_dir(repo_root: Path | None = None, host: str | None = None) -> Path
 
 _LOCAL_CDP_SENTINELS = frozenset({"local", "off", "none", "false", "0"})
 
+# The Docker browser runs on Linux/Xvfb, which leaks an `X11; Linux x86_64` UA and
+# `navigator.userAgentData.platform == "Linux"`. hCaptcha (Lever) and reCAPTCHA
+# Enterprise (Ashby) both refuse tokens to Linux/software-GL browsers, so the CDP
+# session pins a macOS Chrome profile. The UA string + UA-CH are applied through
+# `BrowserContext(user_agent=...)`, which Playwright implements with a single
+# `Emulation.setUserAgentOverride` that propagates into cross-origin (OOPIF) frames;
+# the JS-visible surfaces (platform, deviceMemory, WebGL renderer/limits, network
+# hints) are applied with a raw CDP `Page.addScriptToEvaluateOnNewDocument` script.
+# Raw CDP injection is NOT detectable — Patchright's `add_init_script` route
+# interception IS (verified: even `add_init_script("1;")` flips a passing macOS
+# Chrome to challenged, while the raw CDP equivalent passes).
+_MACOS_CDP_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+)
+
+# `screen.colorDepth` is deliberately NOT patched: overriding it is itself
+# fingerprintable (verified empirically — that single line flips a passing macOS
+# Chrome to challenged). Everything below is undetectable.
+_MACOS_CDP_PROFILE_JS = r"""
+(() => {
+  const def = (obj, prop, value) => {
+    try { Object.defineProperty(obj, prop, { get: () => value, configurable: true }); } catch (e) {}
+  };
+  def(Navigator.prototype, 'platform', 'MacIntel');
+  def(Navigator.prototype, 'deviceMemory', 16);
+  def(Navigator.prototype, 'languages', Object.freeze(['en-US']));
+  def(Navigator.prototype, 'language', 'en-US');
+  def(Navigator.prototype, 'hardwareConcurrency', 18);
+  def(Navigator.prototype, 'maxTouchPoints', 0);
+  if (typeof NetworkInformation !== 'undefined' && NetworkInformation.prototype) {
+    def(NetworkInformation.prototype, 'downlink', 10);
+    def(NetworkInformation.prototype, 'rtt', 50);
+    def(NetworkInformation.prototype, 'effectiveType', '4g');
+  }
+  const GL = new Map([
+    [0x1F00, 'WebKit'],
+    [0x1F01, 'WebKit WebGL'],
+    [0x9245, 'Google Inc. (Apple)'],
+    [0x9246, 'ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)'],
+    [0x0D33, 16384],
+    [0x84E8, 16384],
+    [0x0D3A, new Int32Array([16384, 16384])],
+  ]);
+  const patchGL = (proto) => {
+    if (!proto) return;
+    const orig = proto.getParameter;
+    proto.getParameter = function (p) {
+      return GL.has(p) ? GL.get(p) : orig.call(this, p);
+    };
+  };
+  if (typeof WebGLRenderingContext !== 'undefined') patchGL(WebGLRenderingContext.prototype);
+  if (typeof WebGL2RenderingContext !== 'undefined') patchGL(WebGL2RenderingContext.prototype);
+})();
+"""
+
+def _apply_macos_cdp_profile(context: Any, page: Page) -> None:
+    """Pin a macOS Chrome fingerprint on a CDP (Docker/Xvfb) browser context.
+
+    Uses a raw CDP `Page.addScriptToEvaluateOnNewDocument` script: Patchright's
+    `add_init_script` installs a network-route interception that hCaptcha detects.
+    """
+    cdp = context.new_cdp_session(page)
+    cdp.send("Page.enable")
+    cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": _MACOS_CDP_PROFILE_JS})
+
 
 def _read_dotenv_value(repo_root: Path, key: str) -> str | None:
     env_path = repo_root / ".env"
@@ -336,12 +402,14 @@ def open_browser_session(
         # Always use a fresh CDP browser context per session: the default persistent
         # context accumulates cookies/storage across jobs, which lowers the reCAPTCHA
         # Enterprise score until it refuses tokens (verified empirically on Ashby).
-        # Pass NO viewport/locale/timezone overrides — Playwright implements those with
-        # Emulation.* CDP calls, which reCAPTCHA Enterprise flags as automation. The
-        # container already sets window size, TZ and --lang via entrypoint.sh.
-        context = browser.new_context()
+        # `no_viewport=True` + `user_agent=...` only: Playwright implements viewport
+        # with Emulation.setDeviceMetricsOverride (a sensitive CDP method that makes
+        # reCAPTCHA Enterprise challenge) and the UA override propagates into
+        # cross-origin iframes (needed for hCaptcha's OOPIF on Lever).
+        context = browser.new_context(no_viewport=True, user_agent=_MACOS_CDP_UA)
         created_context = True
         page = context.new_page()
+        _apply_macos_cdp_profile(context, page)
         session = BrowserSession(
             context=context,
             page=page,

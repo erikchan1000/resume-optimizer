@@ -43,29 +43,43 @@ class _FakePage:
     def close(self) -> None:
         self.closed = True
 
+class _FakeCDPSession:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict[str, Any] | None]] = []
+
+    def send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        self.sent.append((method, params))
+        return {}
 
 class _FakeContext:
     def __init__(self) -> None:
         self.pages: list[_FakePage] = []
         self.closed = False
+        self.cdp_sessions: list[_FakeCDPSession] = []
 
     def new_page(self) -> _FakePage:
         page = _FakePage()
         self.pages.append(page)
         return page
 
+    def new_cdp_session(self, page: _FakePage) -> _FakeCDPSession:
+        session = _FakeCDPSession()
+        self.cdp_sessions.append(session)
+        return session
+
     def close(self) -> None:
         self.closed = True
-
 
 class _FakeBrowser:
     def __init__(self, ctx: _FakeContext) -> None:
         self.contexts = [ctx]
         self.closed = False
         self.new_context_calls = 0
+        self.new_context_kwargs: list[dict[str, Any]] = []
 
     def new_context(self, **kwargs: Any) -> _FakeContext:
         self.new_context_calls += 1
+        self.new_context_kwargs.append(kwargs)
         return self.contexts[0]
 
     def close(self) -> None:
@@ -117,6 +131,31 @@ def test_open_browser_session_uses_cdp_and_cleans_up_tab(
     assert fake_p.chromium.browser.new_context_calls == 1
     assert fake_p.chromium.ctx.closed is True
     assert fake_p.chromium.browser.closed is True
+
+def test_open_browser_session_cdp_pins_macos_fingerprint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JOBSWARM_CDP_URL", "http://127.0.0.1:9222")
+    fake_p = _FakePlaywright()
+
+    with open_browser_session(fake_p, tmp_path / "prof", repo_root=tmp_path):
+        pass
+
+    kwargs = fake_p.chromium.browser.new_context_kwargs[0]
+    # macOS UA + UA-CH must be set at the context level so they propagate into
+    # cross-origin CAPTCHA iframes (hCaptcha on Lever runs in an OOPIF).
+    assert kwargs["user_agent"].startswith("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")
+    assert "Chrome/159.0.0.0" in kwargs["user_agent"]
+    # no_viewport avoids Emulation.setDeviceMetricsOverride (flagged as automation).
+    assert kwargs["no_viewport"] is True
+
+    session = fake_p.chromium.ctx.cdp_sessions[0]
+    methods = [m for m, _ in session.sent]
+    assert "Page.addScriptToEvaluateOnNewDocument" in methods
+    script = next(p for m, p in session.sent if m == "Page.addScriptToEvaluateOnNewDocument")
+    assert "MacIntel" in script["source"]
+    assert "ANGLE (Apple, ANGLE Metal Renderer" in script["source"]
+    assert "colorDepth" not in script["source"]
 
 
 def test_open_browser_session_cdp_fails_loudly_without_local_fallback(

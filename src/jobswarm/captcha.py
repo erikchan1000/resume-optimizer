@@ -1,13 +1,14 @@
-"""Empirical reCAPTCHA / anti-bot gate handling.
+"""Empirical reCAPTCHA / hCaptcha / anti-bot gate handling.
 
-The gate is NOT "a reCAPTCHA iframe exists" — ATS pages like Ashby embed invisible
-reCAPTCHA Enterprise on every application page. The real question is whether the
-page challenges us (a visible challenge widget/wall) or silently issues a token
-to a real-looking browser. This module:
+The gate is NOT "a CAPTCHA iframe exists" — ATS pages like Ashby embed invisible
+reCAPTCHA Enterprise and Lever pre-renders a hidden hCaptcha iframe on every
+application page. The real question is whether the page challenges us (a visible
+challenge widget/wall) or silently issues a token to a real-looking browser.
+This module:
 
-  - classifies reCAPTCHA iframes as passive (invisible / v3) vs active challenge,
-  - actively asks ``grecaptcha[.enterprise].execute`` for a token in the page's
-    main world to prove the gate is passable,
+  - classifies CAPTCHA iframes as passive (hidden container) vs active challenge,
+  - actively asks ``grecaptcha[.enterprise].execute`` / ``hcaptcha.execute`` for a
+    token in the page's main world to prove the gate is passable,
   - fails closed with a precise description if a challenge or wall is actually shown.
 """
 
@@ -40,10 +41,19 @@ _CLASSIFY_JS = """
     else if (low.includes('turnstile') || low.includes('challenges.cloudflare.com')) kind = 'turnstile';
     if (!kind) continue;
     const r = f.getBoundingClientRect();
-    const parent = f.parentElement;
-    const cs = parent ? getComputedStyle(parent) : null;
+    const own = getComputedStyle(f);
+    let ancestorHidden = false;
+    let el = f.parentElement;
+    for (let depth = 0; el && depth < 6; depth++, el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0') {
+        ancestorHidden = true;
+        break;
+      }
+    }
     const visible = r.width > 0 && r.height > 0 &&
-      (!cs || (cs.visibility !== 'hidden' && cs.display !== 'none' && cs.opacity !== '0'));
+      own.visibility !== 'hidden' && own.display !== 'none' && own.opacity !== '0' &&
+      !ancestorHidden;
     frames.push({
       kind,
       src: src.slice(0, 300),
@@ -53,10 +63,13 @@ _CLASSIFY_JS = """
     });
   }
   const body = document.body ? (document.body.innerText || '') : '';
+  const hcapEl = document.querySelector('.h-captcha[data-sitekey], #h-captcha[data-sitekey], [data-sitekey][class*="h-captcha"]');
   return {
     frames,
     hasGrecaptcha: typeof window.grecaptcha !== 'undefined',
     hasEnterprise: !!(window.grecaptcha && window.grecaptcha.enterprise),
+    hasHcaptcha: typeof window.hcaptcha !== 'undefined',
+    hcaptchaSitekey: hcapEl ? (hcapEl.getAttribute('data-sitekey') || '') : '',
     bodySample: body.slice(0, 4000),
   };
 }
@@ -96,6 +109,60 @@ async (sitekey) => {
 }
 """
 
+
+_HCAPTCHA_TOKEN_JS = """
+async (hcaptchaSitekey) => {
+  if (!hcaptchaSitekey) return { ok: false, error: 'no-sitekey' };
+  const h = window.hcaptcha;
+  if (!h || typeof h.render !== 'function' || typeof h.execute !== 'function') {
+    return { ok: false, error: 'hcaptcha-not-loaded' };
+  }
+  const div = document.createElement('div');
+  div.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;';
+  div.setAttribute('data-sitekey', hcaptchaSitekey);
+  document.body.appendChild(div);
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (payload) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        try { div.remove(); } catch (e) {}
+        resolve(payload);
+      }
+    };
+    const timer = setTimeout(
+      () => finish({ ok: false, error: 'execute-timeout-challenge-likely' }),
+      20000,
+    );
+    let id;
+    try {
+      id = h.render(div, {
+        sitekey: hcaptchaSitekey,
+        size: 'invisible',
+        callback: (tok) => {
+          if (tok && String(tok).length > 20) finish({ ok: true, length: String(tok).length });
+          else finish({ ok: false, error: 'empty-token' });
+        },
+        'error-callback': () => finish({ ok: false, error: 'hcaptcha-error' }),
+      });
+    } catch (e) {
+      return finish({ ok: false, error: String(e) });
+    }
+    try {
+      const p = h.execute(id, { async: true });
+      if (p && typeof p.then === 'function') {
+        p.then((tok) => {
+          if (tok && String(tok).length > 20) finish({ ok: true, length: String(tok).length });
+          else finish({ ok: false, error: 'empty-token' });
+        }).catch((e) => finish({ ok: false, error: String(e) }));
+      }
+    } catch (e) {
+      finish({ ok: false, error: String(e) });
+    }
+  });
+}
+"""
 
 def _eval(page: Any, expression: str, arg: Any = None) -> Any:
     """Evaluate in the page's MAIN world (Patchright defaults to an isolated world)."""
@@ -139,6 +206,8 @@ def probe_gate(page: Any) -> dict[str, Any]:
         "has_grecaptcha": bool(info.get("hasGrecaptcha")),
         "has_enterprise": bool(info.get("hasEnterprise")),
         "sitekey": _sitekey_from(recaptcha_frames)[0],
+        "has_hcaptcha": bool(info.get("hasHcaptcha")),
+        "hcaptcha_sitekey": str(info.get("hcaptchaSitekey") or ""),
     }
 
 
@@ -159,6 +228,26 @@ def acquire_token(page: Any, *, timeout_ms: int = 25000) -> dict[str, Any]:
             return last
         # An empty token means the script is still initializing; retry until the deadline.
         # Only an execute timeout is treated as a real challenge.
+        if last.get("error") != "empty-token":
+            return last
+        time.sleep(1.0)
+    return last
+
+def acquire_hcaptcha_token(page: Any, *, timeout_ms: int = 25000) -> dict[str, Any]:
+    """Ask the page's hCaptcha API for an invisible token in a throwaway widget."""
+    gate = probe_gate(page)
+    sitekey = gate.get("hcaptcha_sitekey") or ""
+    if not sitekey:
+        return {"ok": False, "error": "no-sitekey"}
+    if not gate.get("has_hcaptcha"):
+        return {"ok": False, "error": "no-hcaptcha"}
+
+    deadline = time.time() + timeout_ms / 1000.0
+    last: dict[str, Any] = {"ok": False, "error": "not-attempted"}
+    while time.time() < deadline:
+        last = _eval(page, _HCAPTCHA_TOKEN_JS, sitekey)
+        if last.get("ok"):
+            return last
         if last.get("error") != "empty-token":
             return last
         time.sleep(1.0)
@@ -186,12 +275,19 @@ def _classify_once(page: Any, *, token_timeout_ms: int) -> str | None:
     if gate.get("visible_bframe"):
         return "reCAPTCHA challenge is actively displayed (image challenge required)"
 
-    if not gate.get("has_recaptcha"):
+    has_recaptcha = bool(gate.get("has_recaptcha"))
+    has_hcaptcha = bool(gate.get("has_hcaptcha"))
+    if not has_recaptcha and not has_hcaptcha:
         return None
 
-    # reCAPTCHA exists (invisible/v3 or an anchor-only widget). It is a blocker only
-    # if the page's own API refuses to issue a token.
-    token = acquire_token(page, timeout_ms=token_timeout_ms)
+    # Passive (invisible) reCAPTCHA or hCaptcha widget: a blocker only if the page's
+    # own API refuses to issue a token without escalating to a challenge.
+    if has_recaptcha:
+        token = acquire_token(page, timeout_ms=token_timeout_ms)
+        label = "reCAPTCHA"
+    else:
+        token = acquire_hcaptcha_token(page, timeout_ms=token_timeout_ms)
+        label = "hCaptcha"
     if token.get("ok"):
         try:
             _GATE_PASSED[page] = page.url
@@ -199,7 +295,7 @@ def _classify_once(page: Any, *, token_timeout_ms: int) -> str | None:
             pass
         return None
     return (
-        "reCAPTCHA gate refused to issue a token without challenge "
+        f"{label} gate refused to issue a token without challenge "
         f"({token.get('error', 'unknown')})"
     )
 

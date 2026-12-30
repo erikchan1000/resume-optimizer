@@ -50,6 +50,21 @@ websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 >/dev/null 2>&1 &
 
 CDP_PORT="${JOBSWARM_CDP_PORT:-9224}"
 
+# macOS-matched Chrome profile. The container runs on Linux/Xvfb, which leaks an
+# `X11; Linux x86_64` UA, `navigator.userAgentData.platform == "Linux"`, and a
+# SwiftShader software WebGL renderer — all of which hCaptcha (Lever) and
+# reCAPTCHA Enterprise (Ashby) refuse with an interactive challenge.
+#   * --user-agent pins the UA string + Sec-Ch-Ua-Platform header to macOS.
+#   * --disable-site-isolation-trials keeps cross-origin CAPTCHA iframes in the
+#     page's renderer process so the CDP UA/JS profile (browser.py) reaches them.
+#   * SwiftShader makes WebGL exist at all (without it `getContext('webgl')` is
+#     null under Xvfb); the JS profile reports the Apple Metal renderer.
+# NOTE: hCaptcha still challenges SwiftShader-only browsers. A machine with a
+# real GPU (or local macOS Chrome via `JOBSWARM_CDP_URL=local`) is required for
+# Lever's hCaptcha; the container profile is what makes Ashby/Greenhouse and
+# non-fingerprinted boards match a Mac.
+CHROME_USER_AGENT="${CHROME_USER_AGENT:-Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36}"
+
 # Chromium binds --remote-debugging-port=${CDP_PORT} on 127.0.0.1.
 # socat exposes 0.0.0.0:9223 -> 127.0.0.1:${CDP_PORT}, and docker-compose maps host 127.0.0.1:${CDP_PORT} -> container 9223.
 # This keeps the Host header and advertised ws://127.0.0.1:${CDP_PORT}/... URLs identical on the macOS host.
@@ -70,5 +85,11 @@ exec "${CHROME_BIN}" \
   --disable-backgrounding-occluded-windows \
   --disable-renderer-backgrounding \
   --disable-blink-features=AutomationControlled \
+  --disable-features=IsolateOrigins,site-per-process \
+  --disable-site-isolation-trials \
+  --enable-unsafe-swiftshader \
+  --use-gl=angle \
+  --use-angle=swiftshader \
+  --user-agent="${CHROME_USER_AGENT}" \
   --lang=en-US \
   about:blank
