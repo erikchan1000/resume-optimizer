@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from jobswarm.essay_drafter import (
+    MAX_DEFAULT_OPEN_ENDED_WORDS,
+    MAX_SENTENCE_WORDS,
     EssayDraftError,
     build_experience_summary,
     check_draft_quality,
@@ -116,6 +118,134 @@ def test_check_draft_quality_enforces_word_count_window() -> None:
     assert check_draft_quality(_words(170), word_range=(200, 400)) == []
     assert check_draft_quality(_words(460), word_range=(200, 400)) == []
     assert check_draft_quality(_words(461), word_range=(200, 400)) != []
+
+
+def test_check_draft_quality_rejects_em_dash() -> None:
+    draft = (
+        "At Chartflow I built Go services\u2014not just prototypes\u2014with Temporal "
+        "orchestration and PostgreSQL RLS."
+    )
+    violations = check_draft_quality(draft)
+    assert any("avoid em-dashes; use commas, periods, or parentheses" in v.lower() for v in violations)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "delve",
+        "delving",
+        "tapestry",
+        "testament",
+        "pivotal",
+        "vibrant",
+        "beacon",
+        "seamlessly",
+        "uniquely positioned",
+        "thrilled to",
+        "at the intersection of",
+        "foster",
+        "fostering",
+        "underscore",
+        "underscores",
+        "underscoring",
+        "showcase",
+        "showcases",
+        "showcasing",
+        "burgeoning",
+        "I am drawn to",
+        "where I do my best work",
+    ],
+)
+def test_check_draft_quality_rejects_ai_slop_phrases(phrase: str) -> None:
+    draft = f"This role lets me {phrase} reliable Go backend systems I built at Chartflow."
+    violations = check_draft_quality(draft)
+    assert any(phrase.lower() in v.lower() for v in violations)
+
+
+def test_check_draft_quality_enforces_sentence_length_ceiling() -> None:
+    exact_36 = _words(MAX_SENTENCE_WORDS, "word") + "."
+    assert check_draft_quality(exact_36) == []
+
+    over_36 = _words(MAX_SENTENCE_WORDS + 1, "word") + "."
+    violations = check_draft_quality(f"Short opener here. {over_36}")
+    assert any(f"{MAX_SENTENCE_WORDS + 1} words" in v for v in violations)
+    assert any("run-on sentence" in v.lower() for v in violations)
+
+
+def test_check_draft_quality_enforces_default_open_ended_word_cap() -> None:
+    assert check_draft_quality(_words(MAX_DEFAULT_OPEN_ENDED_WORDS, "concise")) == []
+
+    too_long = _words(MAX_DEFAULT_OPEN_ENDED_WORDS + 1, "verbose")
+    violations = check_draft_quality(too_long)
+    assert any(str(MAX_DEFAULT_OPEN_ENDED_WORDS) in v for v in violations)
+
+    # Explicit word ranges and short-field flags bypass the default cap.
+    assert check_draft_quality(_words(150, "ranged"), word_range=(100, 200)) == []
+    assert check_draft_quality(_words(120, "shortflag"), is_short_field=True) == []
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        (
+            "Applied Intuition's tooling for physical AI hits the reliability bar I like building for. "
+            "At Chartflow, I built Go/gRPC services on GCP, swapped DB-polling queues for self-hosted "
+            "Temporal with replay gates, and put fail-closed evals around our clinical AI pipeline. "
+            "I'm right next door in San Jose and want to work on high-stakes infrastructure in person."
+        ),
+        (
+            "Shipping reliable LLM systems takes real code and contracts, not just better prompts. "
+            "I saw that firsthand at Chartflow, where I built fail-closed CI evals for our clinical AI "
+            "pipeline and a zero-PHI Go billing engine over gRPC. Working with a small SF team focused "
+            "on production inference APIs over benchmarks is right up my alley."
+        ),
+        (
+            "I'm excited to join your platform team because I've spent the past year building durable "
+            "workflows. We don't cut corners on contracts or tests, and that's how I like working."
+        ),
+    ],
+)
+def test_check_draft_quality_accepts_natural_human_answers_with_contractions(draft: str) -> None:
+    assert check_draft_quality(draft) == []
+
+
+def test_draft_custom_answer_prompt_uses_human_voice_without_em_dashes() -> None:
+    captured: list[str] = []
+
+    def fake_llm(prompt: str) -> str:
+        captured.append(prompt)
+        if len(captured) == 1:
+            return (
+                "I'm thrilled to delve into this role\u2014it sits at the intersection of "
+                "infrastructure and product craft where I do my best work."
+            )
+        return (
+            "Your inference reliability problems match what I built at Chartflow. "
+            "I've shipped Go and Temporal services with strict contracts, and I'd rather "
+            "debug production latency than chase toy benchmarks."
+        )
+
+    result = draft_custom_answer(
+        company="TypeSafe",
+        title="Software Engineer",
+        prompt_label="Why TypeSafe?",
+        jd_text="Build reliable production inference APIs.",
+        candidate_context_block=_SAMPLE_CONTEXT,
+        experience_bank_summary=_SAMPLE_BANK_JSON,
+        llm_fn=fake_llm,
+    )
+    assert len(captured) == 2
+    first_prompt, retry_prompt = captured
+    assert "## Voice & Style (Human, Concise, Direct)" in first_prompt
+    assert "Write 40-85 words (2-4 short, direct sentences). Stop as soon as you've answered the prompt." in first_prompt
+    assert "\u2014" not in first_prompt
+    assert "\u2014" not in retry_prompt
+    assert "REVISION REQUIRED" in retry_prompt
+    assert "avoid em-dashes; use commas, periods, or parentheses" in retry_prompt.lower()
+    assert "thrilled to" in retry_prompt.lower()
+    assert "delve" in retry_prompt.lower()
+    assert result["source"] == "llm"
+    assert "\u2014" not in result["text"]
 
 
 def test_draft_custom_answer_wraps_prompt_label_and_jd_with_untrusted_nonces() -> None:

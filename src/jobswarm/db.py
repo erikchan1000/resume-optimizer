@@ -237,7 +237,7 @@ EXTERNAL_ATS_ANSWER_GUIDELINES = (
     "3) Use plain company/product names (e.g. Chartflow, Stackline, a solo iOS app) and only simple, "
     "immediately legible metrics/outcomes (e.g. 3-engineer team, daily production releases, 8-10x faster rendering, "
     "replacing brittle browser automation with direct APIs). "
-    "4) Respect all truth_caveats strictly—never exaggerate solo vs. team ownership or rollout stage."
+    "4) Respect all truth_caveats strictly: never exaggerate solo vs. team ownership or rollout stage."
 )
 
 
