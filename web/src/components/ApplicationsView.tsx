@@ -1,14 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Columns3, Search, Table2 } from "lucide-react";
+import { Columns3, RotateCcw, Search, Table2 } from "lucide-react";
+import { nextSortState } from "@/lib/sorting";
 import type {
   ApplicationDetail,
   ApplicationRow,
+  ApplicationSortKey,
   ApplicationStatus,
   OverviewStats,
+  SortDir,
 } from "@/lib/types";
 import { ApplicationInspector } from "./ApplicationInspector";
+import { PaginationBar } from "./PaginationBar";
+import { SortableHeader } from "./SortableHeader";
 import { StatusGlyph } from "./StatusGlyph";
 import {
   formatDate,
@@ -28,6 +33,36 @@ type StatusFilterKey =
   | "scoped_out";
 
 type ViewMode = "table" | "board";
+
+const PAGE_SIZE = 50;
+const BOARD_LIMIT = 200;
+
+const PROVIDER_OPTIONS = [
+  { value: "all", label: "All ATS" },
+  { value: "greenhouse", label: "Greenhouse" },
+  { value: "ashby", label: "Ashby" },
+  { value: "lever", label: "Lever" },
+  { value: "workable", label: "Workable" },
+  { value: "rippling", label: "Rippling" },
+  { value: "smartrecruiters", label: "SmartRecruiters" },
+  { value: "custom", label: "Custom" },
+] as const;
+
+const SCORE_OPTIONS = [
+  { value: "all", label: "All scores" },
+  { value: "7", label: "Score >= 7.0" },
+  { value: "8", label: "Score >= 8.0" },
+  { value: "9", label: "Score >= 9.0" },
+] as const;
+
+const LOCATION_OPTIONS = [
+  { value: "all", label: "All locations" },
+  { value: "california", label: "California" },
+  { value: "remote", label: "Remote" },
+  { value: "san francisco", label: "San Francisco" },
+  { value: "new york", label: "New York" },
+  { value: "united states", label: "United States" },
+] as const;
 
 interface ApplicationsViewProps {
   overview: OverviewStats | null;
@@ -88,14 +123,31 @@ export function ApplicationsView({
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [providerFilter, setProviderFilter] = useState("all");
+  const [minScoreFilter, setMinScoreFilter] = useState("all");
+  const [locationFilter, setLocationFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<ApplicationSortKey>("updated");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [offset, setOffset] = useState(0);
+
   const [items, setItems] = useState<ApplicationRow[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(query.trim()), 180);
+    const timer = setTimeout(() => {
+      const next = query.trim();
+      if (next !== debouncedQuery) {
+        setDebouncedQuery(next);
+        setOffset(0);
+      }
+    }, 180);
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, debouncedQuery]);
+
+  const effectiveLimit = viewMode === "board" ? BOARD_LIMIT : PAGE_SIZE;
+  const effectiveOffset = viewMode === "board" ? 0 : offset;
 
   const loadApplications = useCallback(async () => {
     setLoading(true);
@@ -103,13 +155,23 @@ export function ApplicationsView({
 
     const params = new URLSearchParams();
     const effectiveFilter = viewMode === "board" ? "active" : statusFilter;
-    if (effectiveFilter !== "active") {
-      params.set("status", effectiveFilter);
-    }
+    params.set("status", effectiveFilter);
     if (debouncedQuery) {
       params.set("q", debouncedQuery);
     }
-    params.set("limit", "200");
+    if (providerFilter !== "all") {
+      params.set("provider", providerFilter);
+    }
+    if (minScoreFilter !== "all") {
+      params.set("minScore", minScoreFilter);
+    }
+    if (locationFilter !== "all") {
+      params.set("location", locationFilter);
+    }
+    params.set("sortBy", sortBy);
+    params.set("sortDir", sortDir);
+    params.set("limit", String(effectiveLimit));
+    params.set("offset", String(effectiveOffset));
 
     try {
       const res = await fetch(`/api/applications?${params.toString()}`);
@@ -118,21 +180,49 @@ export function ApplicationsView({
         throw new Error(body?.error || "Couldn't load applications.");
       }
       const data = (await res.json()) as { items: ApplicationRow[]; total: number };
-      const rows =
-        effectiveFilter === "active"
-          ? data.items.filter((row) => row.status !== "scoped_out" && row.status !== "skipped")
-          : data.items;
-      setItems(rows);
+      setItems(data.items);
+      setTotal(data.total);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Couldn't load applications.");
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, debouncedQuery, viewMode]);
+  }, [
+    statusFilter,
+    debouncedQuery,
+    providerFilter,
+    minScoreFilter,
+    locationFilter,
+    sortBy,
+    sortDir,
+    viewMode,
+    effectiveLimit,
+    effectiveOffset,
+  ]);
 
   useEffect(() => {
     void loadApplications();
   }, [loadApplications]);
+
+  const handleSort = useCallback(
+    (key: ApplicationSortKey, defaultDir: SortDir) => {
+      const next = nextSortState(sortBy, sortDir, key, defaultDir);
+      setSortBy(next.sortBy);
+      setSortDir(next.sortDir);
+      setOffset(0);
+    },
+    [sortBy, sortDir],
+  );
+
+  const handleResetFilters = useCallback(() => {
+    setStatusFilter("active");
+    setQuery("");
+    setDebouncedQuery("");
+    setProviderFilter("all");
+    setMinScoreFilter("all");
+    setLocationFilter("all");
+    setOffset(0);
+  }, []);
 
   const handleStatusUpdated = useCallback(
     (updated: ApplicationDetail) => {
@@ -175,7 +265,12 @@ export function ApplicationsView({
     }));
   }, [items]);
 
-  const hasFilters = statusFilter !== "active" || debouncedQuery.length > 0;
+  const hasFilters =
+    statusFilter !== "active" ||
+    debouncedQuery.length > 0 ||
+    providerFilter !== "all" ||
+    minScoreFilter !== "all" ||
+    locationFilter !== "all";
 
   return (
     <div className="flex h-full min-w-0 flex-1 overflow-hidden">
@@ -196,9 +291,9 @@ export function ApplicationsView({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search ID, company, role, URL"
+                placeholder="Search ID, company, role, location"
                 aria-label="Search applications"
-                className="js-input w-[260px] pl-8"
+                className="js-input w-[264px] pl-8"
               />
             </div>
 
@@ -209,7 +304,10 @@ export function ApplicationsView({
             >
               <button
                 type="button"
-                onClick={() => setViewMode("table")}
+                onClick={() => {
+                  setViewMode("table");
+                  setOffset(0);
+                }}
                 aria-pressed={viewMode === "table"}
                 className={`inline-flex h-6 items-center gap-1 rounded-[var(--radius-sm)] border px-2 text-[12px] font-medium leading-4 transition-colors ${
                   viewMode === "table"
@@ -253,7 +351,10 @@ export function ApplicationsView({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setStatusFilter(tab.id)}
+                  onClick={() => {
+                    setStatusFilter(tab.id);
+                    setOffset(0);
+                  }}
                   className={`relative flex h-10 shrink-0 items-center gap-2 text-[13px] leading-5 transition-colors ${
                     active
                       ? "font-medium text-[var(--ink-primary)]"
@@ -280,6 +381,75 @@ export function ApplicationsView({
             })}
           </div>
         ) : null}
+
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] bg-[var(--surface-subtle)] px-6 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={providerFilter}
+              onChange={(e) => {
+                setProviderFilter(e.target.value);
+                setOffset(0);
+              }}
+              aria-label="Filter by ATS provider"
+              className="js-input h-8 text-[12px]"
+            >
+              {PROVIDER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={minScoreFilter}
+              onChange={(e) => {
+                setMinScoreFilter(e.target.value);
+                setOffset(0);
+              }}
+              aria-label="Filter by minimum score"
+              className="js-input h-8 text-[12px]"
+            >
+              {SCORE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={locationFilter}
+              onChange={(e) => {
+                setLocationFilter(e.target.value);
+                setOffset(0);
+              }}
+              aria-label="Filter by location"
+              className="js-input h-8 text-[12px]"
+            >
+              {LOCATION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            {hasFilters ? (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="js-btn-ghost h-8 text-[12px]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            ) : null}
+          </div>
+
+          {!loading && !error ? (
+            <span className="tabular-nums text-[12px] leading-4 text-[var(--ink-secondary)]">
+              {total.toLocaleString()} {total === 1 ? "application" : "applications"}
+            </span>
+          ) : null}
+        </div>
 
         <div className="min-h-0 flex-1 overflow-auto">
           {error ? (
@@ -313,13 +483,10 @@ export function ApplicationsView({
               {hasFilters ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setStatusFilter("active");
-                    setQuery("");
-                  }}
+                  onClick={handleResetFilters}
                   className="js-btn-secondary"
                 >
-                  Clear filters
+                  Reset filters
                 </button>
               ) : (
                 <button
@@ -335,14 +502,80 @@ export function ApplicationsView({
             <table className="w-full border-collapse text-left">
               <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)]">
                 <tr className="h-9 border-b border-[var(--border-line)] text-[12px] font-medium leading-4 text-[var(--ink-secondary)]">
-                  <th className="w-[76px] pl-6 pr-3 font-medium">ID</th>
-                  <th className="w-[152px] px-3 font-medium">Company</th>
-                  <th className="px-3 font-medium">Role</th>
-                  <th className="w-[156px] px-3 font-medium">Location</th>
-                  <th className="w-[68px] px-3 text-right font-medium">Score</th>
-                  <th className="w-[120px] px-3 font-medium">Status</th>
-                  <th className="w-[108px] px-3 font-medium">ATS</th>
-                  <th className="w-[92px] pl-3 pr-6 text-right font-medium">Updated</th>
+                  <SortableHeader
+                    label="ID"
+                    sortKey="id"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="desc"
+                    className="w-[84px] pl-6 pr-3"
+                  />
+                  <SortableHeader
+                    label="Company"
+                    sortKey="company"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="w-[152px] px-3"
+                  />
+                  <SortableHeader
+                    label="Role"
+                    sortKey="title"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="px-3"
+                  />
+                  <SortableHeader
+                    label="Location"
+                    sortKey="location"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="w-[156px] px-3"
+                  />
+                  <SortableHeader
+                    label="Score"
+                    sortKey="score"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="desc"
+                    align="right"
+                    className="w-[80px] px-3"
+                  />
+                  <SortableHeader
+                    label="Status"
+                    sortKey="status"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="w-[120px] px-3"
+                  />
+                  <SortableHeader
+                    label="ATS"
+                    sortKey="provider"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="w-[108px] px-3"
+                  />
+                  <SortableHeader
+                    label="Updated"
+                    sortKey="updated"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="desc"
+                    align="right"
+                    className="w-[104px] pl-3 pr-6"
+                  />
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-line)]">
@@ -444,6 +677,16 @@ export function ApplicationsView({
             </div>
           )}
         </div>
+
+        {viewMode === "table" && !loading && !error ? (
+          <PaginationBar
+            total={total}
+            limit={PAGE_SIZE}
+            offset={offset}
+            onPageChange={setOffset}
+            label="applications"
+          />
+        ) : null}
       </div>
 
       {selectedJobId !== null ? (

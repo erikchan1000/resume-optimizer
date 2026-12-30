@@ -1,14 +1,101 @@
 import { NextRequest, NextResponse } from "next/server";
-import { query } from "@/lib/db";
-import type { ApplicationStatus, DedupeAliasRow, DedupeMatchBy } from "@/lib/types";
+import { query, queryOne } from "@/lib/db";
+import {
+  buildOrderBy,
+  parsePagination,
+  parseSortParams,
+  type SortColumnSpec,
+} from "@/lib/sorting";
+import type {
+  ApplicationStatus,
+  DedupeAliasRow,
+  DedupeAliasSortKey,
+  DedupeMatchBy,
+} from "@/lib/types";
+
+const ALLOWED_MATCH_BY = new Set([
+  "provider_external_id",
+  "canonical_url",
+  "canonical_apply_url",
+  "company_title",
+  "all",
+]);
+
+const SORT_MAP: Readonly<Record<DedupeAliasSortKey, SortColumnSpec>> = {
+  job_id: { expr: "d.job_id" },
+  company: { expr: "LOWER(c.name)" },
+  title: { expr: "LOWER(j.title)" },
+  matched_by: { expr: "d.matched_by" },
+  seen_url: { expr: "LOWER(d.seen_url)" },
+  seen_count: { expr: "d.seen_count" },
+  last_seen: { expr: "d.last_seen_at", nullable: true },
+};
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const limitParam = Number(searchParams.get("limit") ?? "50");
-    const limit = Number.isFinite(limitParam)
-      ? Math.min(Math.max(Math.trunc(limitParam), 1), 200)
-      : 50;
+    const q = searchParams.get("q")?.trim() || "";
+    const matchedBy = searchParams.get("matchedBy")?.trim() || "all";
+    const provider = searchParams.get("provider")?.trim() || "";
+
+    if (!ALLOWED_MATCH_BY.has(matchedBy)) {
+      return NextResponse.json(
+        { error: `Invalid matchedBy filter: "${matchedBy}".` },
+        { status: 400 },
+      );
+    }
+
+    const sort = parseSortParams(searchParams, SORT_MAP, "last_seen", "desc");
+    if (!sort.ok) {
+      return NextResponse.json({ error: sort.error }, { status: 400 });
+    }
+
+    const pagination = parsePagination(searchParams, 50, 200);
+    if (!pagination.ok) {
+      return NextResponse.json({ error: pagination.error }, { status: 400 });
+    }
+
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    if (matchedBy !== "all") {
+      params.push(matchedBy);
+      conditions.push(`d.matched_by = $${params.length}`);
+    }
+    if (provider && provider.toLowerCase() !== "all") {
+      params.push(provider.toLowerCase());
+      conditions.push(`LOWER(d.seen_provider) = $${params.length}`);
+    }
+    if (q) {
+      params.push(`%${q}%`);
+      const idx = params.length;
+      conditions.push(
+        `(d.job_id::text ILIKE $${idx} OR c.name ILIKE $${idx} OR j.title ILIKE $${idx} OR d.seen_url ILIKE $${idx})`,
+      );
+    }
+
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const countRow = await queryOne<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt
+       FROM dedupe_aliases d
+       JOIN jobs j ON j.id = d.job_id
+       JOIN companies c ON c.id = j.company_id
+       JOIN applications a ON a.job_id = j.id
+       ${whereClause}`,
+      params,
+    );
+
+    const orderByClause = buildOrderBy(
+      SORT_MAP[sort.sortBy],
+      sort.sortDir,
+      "d.id DESC",
+    );
+
+    const listParams = [...params, pagination.limit, pagination.offset];
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
 
     const rows = await query<{
       id: string;
@@ -44,9 +131,10 @@ export async function GET(request: NextRequest) {
        JOIN jobs j ON j.id = d.job_id
        JOIN companies c ON c.id = j.company_id
        JOIN applications a ON a.job_id = j.id
-       ORDER BY d.last_seen_at DESC, d.id DESC
-       LIMIT $1`,
-      [limit],
+       ${whereClause}
+       ${orderByClause}
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      listParams,
     );
 
     const items: DedupeAliasRow[] = rows.rows.map((r) => ({
@@ -66,7 +154,14 @@ export async function GET(request: NextRequest) {
       application_status: r.application_status,
     }));
 
-    return NextResponse.json({ items });
+    return NextResponse.json({
+      items,
+      total: Number(countRow?.cnt ?? 0),
+      limit: pagination.limit,
+      offset: pagination.offset,
+      sortBy: sort.sortBy,
+      sortDir: sort.sortDir,
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Couldn't load duplicate aliases.";

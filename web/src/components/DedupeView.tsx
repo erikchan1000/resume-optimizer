@@ -1,8 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
-import type { DedupeAliasRow, DedupeCheckResult } from "@/lib/types";
+import { AlertTriangle, CheckCircle2, ExternalLink, RotateCcw, Search } from "lucide-react";
+import { nextSortState } from "@/lib/sorting";
+import type {
+  DedupeAliasRow,
+  DedupeAliasSortKey,
+  DedupeCheckResult,
+  SortDir,
+} from "@/lib/types";
+import { PaginationBar } from "./PaginationBar";
+import { SortableHeader } from "./SortableHeader";
 import { StatusGlyph } from "./StatusGlyph";
 import {
   formatDate,
@@ -11,6 +19,8 @@ import {
   formatMatchBy,
   formatProvider,
 } from "./format";
+
+const PAGE_SIZE = 50;
 
 interface DedupeViewProps {
   onOpenApplication: (jobId: number) => void;
@@ -26,6 +36,14 @@ const PROVIDERS = [
   "rippling",
   "smartrecruiters",
   "custom",
+] as const;
+
+const MATCH_BY_OPTIONS = [
+  { value: "all", label: "All matches" },
+  { value: "provider_external_id", label: "ATS ID" },
+  { value: "canonical_url", label: "Canonical URL" },
+  { value: "canonical_apply_url", label: "Apply URL" },
+  { value: "company_title", label: "Company and role" },
 ] as const;
 
 export function DedupeView({ onOpenApplication, onMutated }: DedupeViewProps) {
@@ -47,20 +65,51 @@ export function DedupeView({ onOpenApplication, onMutated }: DedupeViewProps) {
   const [trackedJobId, setTrackedJobId] = useState<number | null>(null);
 
   const [aliases, setAliases] = useState<DedupeAliasRow[]>([]);
+  const [aliasesTotal, setAliasesTotal] = useState(0);
   const [loadingAliases, setLoadingAliases] = useState(true);
   const [aliasesError, setAliasesError] = useState<string | null>(null);
+
+  const [aliasQuery, setAliasQuery] = useState("");
+  const [debouncedAliasQuery, setDebouncedAliasQuery] = useState("");
+  const [matchedByFilter, setMatchedByFilter] = useState("all");
+  const [aliasProviderFilter, setAliasProviderFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<DedupeAliasSortKey>("last_seen");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [offset, setOffset] = useState(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const next = aliasQuery.trim();
+      if (next !== debouncedAliasQuery) {
+        setDebouncedAliasQuery(next);
+        setOffset(0);
+      }
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [aliasQuery, debouncedAliasQuery]);
 
   const loadAliases = useCallback(async () => {
     setLoadingAliases(true);
     setAliasesError(null);
+
+    const params = new URLSearchParams();
+    if (debouncedAliasQuery) params.set("q", debouncedAliasQuery);
+    if (matchedByFilter !== "all") params.set("matchedBy", matchedByFilter);
+    if (aliasProviderFilter !== "all") params.set("provider", aliasProviderFilter);
+    params.set("sortBy", sortBy);
+    params.set("sortDir", sortDir);
+    params.set("limit", String(PAGE_SIZE));
+    params.set("offset", String(offset));
+
     try {
-      const res = await fetch("/api/dedupe/aliases?limit=50");
+      const res = await fetch(`/api/dedupe/aliases?${params.toString()}`);
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         throw new Error(body?.error || "Couldn't load duplicate sightings.");
       }
-      const data = (await res.json()) as { items: DedupeAliasRow[] };
+      const data = (await res.json()) as { items: DedupeAliasRow[]; total: number };
       setAliases(data.items);
+      setAliasesTotal(data.total);
     } catch (err: unknown) {
       setAliasesError(
         err instanceof Error ? err.message : "Couldn't load duplicate sightings.",
@@ -68,11 +117,36 @@ export function DedupeView({ onOpenApplication, onMutated }: DedupeViewProps) {
     } finally {
       setLoadingAliases(false);
     }
-  }, []);
+  }, [
+    debouncedAliasQuery,
+    matchedByFilter,
+    aliasProviderFilter,
+    sortBy,
+    sortDir,
+    offset,
+  ]);
 
   useEffect(() => {
     void loadAliases();
   }, [loadAliases]);
+
+  const handleSort = useCallback(
+    (key: DedupeAliasSortKey, defaultDir: SortDir) => {
+      const next = nextSortState(sortBy, sortDir, key, defaultDir);
+      setSortBy(next.sortBy);
+      setSortDir(next.sortDir);
+      setOffset(0);
+    },
+    [sortBy, sortDir],
+  );
+
+  const handleResetFilters = useCallback(() => {
+    setAliasQuery("");
+    setDebouncedAliasQuery("");
+    setMatchedByFilter("all");
+    setAliasProviderFilter("all");
+    setOffset(0);
+  }, []);
 
   async function handleCheck(e: React.FormEvent) {
     e.preventDefault();
@@ -172,6 +246,11 @@ export function DedupeView({ onOpenApplication, onMutated }: DedupeViewProps) {
       setTracking(false);
     }
   }
+
+  const hasFilters =
+    debouncedAliasQuery.length > 0 ||
+    matchedByFilter !== "all" ||
+    aliasProviderFilter !== "all";
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
@@ -473,10 +552,79 @@ export function DedupeView({ onOpenApplication, onMutated }: DedupeViewProps) {
         </section>
 
         <section>
-          <div className="flex items-center justify-between px-6 pb-3 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] px-6 py-3">
             <h2 className="text-[14px] font-semibold leading-5 text-[var(--ink-primary)]">
               Duplicate sightings
             </h2>
+
+            {!loadingAliases && !aliasesError ? (
+              <span className="tabular-nums text-[12px] leading-4 text-[var(--ink-secondary)]">
+                {aliasesTotal.toLocaleString()}{" "}
+                {aliasesTotal === 1 ? "sighting" : "sightings"}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-line)] bg-[var(--surface-subtle)] px-6 py-2">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={aliasQuery}
+                onChange={(e) => setAliasQuery(e.target.value)}
+                placeholder="Search job ID, company, role, URL"
+                aria-label="Search duplicate sightings"
+                className="js-input h-8 w-[240px] pl-8 text-[12px]"
+              />
+            </div>
+
+            <select
+              value={matchedByFilter}
+              onChange={(e) => {
+                setMatchedByFilter(e.target.value);
+                setOffset(0);
+              }}
+              aria-label="Filter by match rule"
+              className="js-input h-8 text-[12px]"
+            >
+              {MATCH_BY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={aliasProviderFilter}
+              onChange={(e) => {
+                setAliasProviderFilter(e.target.value);
+                setOffset(0);
+              }}
+              aria-label="Filter sightings by provider"
+              className="js-input h-8 text-[12px]"
+            >
+              <option value="all">All providers</option>
+              {PROVIDERS.filter((p) => p !== "").map((p) => (
+                <option key={p} value={p}>
+                  {formatProvider(p)}
+                </option>
+              ))}
+            </select>
+
+            {hasFilters ? (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="js-btn-ghost h-8 text-[12px]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            ) : null}
           </div>
 
           {aliasesError ? (
@@ -501,22 +649,89 @@ export function DedupeView({ onOpenApplication, onMutated }: DedupeViewProps) {
               ))}
             </div>
           ) : aliases.length === 0 ? (
-            <div className="px-6 py-8">
+            <div className="flex flex-col items-start gap-3 px-6 py-8">
               <p className="text-[13px] font-medium leading-5 text-[var(--ink-primary)]">
-                No duplicate sightings
+                {hasFilters ? "No matching duplicate sightings" : "No duplicate sightings"}
               </p>
+              {hasFilters ? (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="js-btn-secondary"
+                >
+                  Reset filters
+                </button>
+              ) : null}
             </div>
           ) : (
             <table className="w-full border-collapse text-left">
-              <thead className="bg-[var(--surface-subtle)]">
-                <tr className="h-9 border-y border-[var(--border-line)] text-[12px] font-medium leading-4 text-[var(--ink-secondary)]">
-                  <th className="w-[76px] pl-6 pr-3 font-medium">Job</th>
-                  <th className="w-[144px] px-3 font-medium">Company</th>
-                  <th className="w-[220px] px-3 font-medium">Role</th>
-                  <th className="w-[132px] px-3 font-medium">Matched by</th>
-                  <th className="px-3 font-medium">Seen URL</th>
-                  <th className="w-[84px] px-3 text-right font-medium">Count</th>
-                  <th className="w-[96px] pl-3 pr-6 text-right font-medium">Last seen</th>
+              <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)]">
+                <tr className="h-9 border-b border-[var(--border-line)] text-[12px] font-medium leading-4 text-[var(--ink-secondary)]">
+                  <SortableHeader
+                    label="Job"
+                    sortKey="job_id"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="desc"
+                    className="w-[84px] pl-6 pr-3"
+                  />
+                  <SortableHeader
+                    label="Company"
+                    sortKey="company"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="w-[144px] px-3"
+                  />
+                  <SortableHeader
+                    label="Role"
+                    sortKey="title"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="w-[220px] px-3"
+                  />
+                  <SortableHeader
+                    label="Matched by"
+                    sortKey="matched_by"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="w-[136px] px-3"
+                  />
+                  <SortableHeader
+                    label="Seen URL"
+                    sortKey="seen_url"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="asc"
+                    className="px-3"
+                  />
+                  <SortableHeader
+                    label="Count"
+                    sortKey="seen_count"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="desc"
+                    align="right"
+                    className="w-[88px] px-3"
+                  />
+                  <SortableHeader
+                    label="Last seen"
+                    sortKey="last_seen"
+                    activeSortBy={sortBy}
+                    activeSortDir={sortDir}
+                    onSort={handleSort}
+                    defaultDir="desc"
+                    align="right"
+                    className="w-[108px] pl-3 pr-6"
+                  />
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-line)]">
@@ -554,6 +769,16 @@ export function DedupeView({ onOpenApplication, onMutated }: DedupeViewProps) {
           )}
         </section>
       </div>
+
+      {!loadingAliases && !aliasesError ? (
+        <PaginationBar
+          total={aliasesTotal}
+          limit={PAGE_SIZE}
+          offset={offset}
+          onPageChange={setOffset}
+          label="sightings"
+        />
+      ) : null}
     </div>
   );
 }

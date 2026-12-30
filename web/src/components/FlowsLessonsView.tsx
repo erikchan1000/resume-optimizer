@@ -1,8 +1,17 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import type { LessonRow, LessonStatus, StaticFlowSummary } from "@/lib/types";
+import { ChevronDown, ChevronRight, RotateCcw, Search } from "lucide-react";
+import { nextSortState } from "@/lib/sorting";
+import type {
+  FlowSortKey,
+  LessonRow,
+  LessonSortKey,
+  LessonStatus,
+  SortDir,
+  StaticFlowSummary,
+} from "@/lib/types";
+import { SortableHeader } from "./SortableHeader";
 import {
   formatDate,
   formatLessonKind,
@@ -12,6 +21,17 @@ import {
 
 type SubTab = "flows" | "lessons";
 
+const FLOW_PROVIDERS = [
+  { value: "all", label: "All providers" },
+  { value: "ashby", label: "Ashby" },
+  { value: "greenhouse", label: "Greenhouse" },
+  { value: "lever", label: "Lever" },
+  { value: "workable", label: "Workable" },
+  { value: "rippling", label: "Rippling" },
+  { value: "smartrecruiters", label: "SmartRecruiters" },
+  { value: "custom", label: "Custom" },
+] as const;
+
 export function FlowsLessonsView() {
   const [subTab, setSubTab] = useState<SubTab>("flows");
 
@@ -19,17 +39,45 @@ export function FlowsLessonsView() {
   const [loadingFlows, setLoadingFlows] = useState(true);
   const [flowsError, setFlowsError] = useState<string | null>(null);
   const [expandedFlowId, setExpandedFlowId] = useState<string | null>(null);
+  const [flowQuery, setFlowQuery] = useState("");
+  const [debouncedFlowQuery, setDebouncedFlowQuery] = useState("");
+  const [flowProvider, setFlowProvider] = useState("all");
+  const [flowSortBy, setFlowSortBy] = useState<FlowSortKey>("verified");
+  const [flowSortDir, setFlowSortDir] = useState<SortDir>("desc");
 
   const [lessons, setLessons] = useState<LessonRow[]>([]);
   const [loadingLessons, setLoadingLessons] = useState(true);
   const [lessonsError, setLessonsError] = useState<string | null>(null);
   const [lessonActionError, setLessonActionError] = useState<string | null>(null);
+  const [lessonQuery, setLessonQuery] = useState("");
+  const [debouncedLessonQuery, setDebouncedLessonQuery] = useState("");
+  const [lessonStatusFilter, setLessonStatusFilter] = useState("all");
+  const [lessonKindFilter, setLessonKindFilter] = useState("all");
+  const [lessonSortBy, setLessonSortBy] = useState<LessonSortKey>("updated");
+  const [lessonSortDir, setLessonSortDir] = useState<SortDir>("desc");
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedFlowQuery(flowQuery.trim()), 180);
+    return () => clearTimeout(timer);
+  }, [flowQuery]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedLessonQuery(lessonQuery.trim()), 180);
+    return () => clearTimeout(timer);
+  }, [lessonQuery]);
 
   const loadFlows = useCallback(async () => {
     setLoadingFlows(true);
     setFlowsError(null);
+
+    const params = new URLSearchParams();
+    if (debouncedFlowQuery) params.set("q", debouncedFlowQuery);
+    if (flowProvider !== "all") params.set("provider", flowProvider);
+    params.set("sortBy", flowSortBy);
+    params.set("sortDir", flowSortDir);
+
     try {
-      const res = await fetch("/api/flows");
+      const res = await fetch(`/api/flows?${params.toString()}`);
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         throw new Error(body?.error || "Couldn't load static flows.");
@@ -41,13 +89,21 @@ export function FlowsLessonsView() {
     } finally {
       setLoadingFlows(false);
     }
-  }, []);
+  }, [debouncedFlowQuery, flowProvider, flowSortBy, flowSortDir]);
 
   const loadLessons = useCallback(async () => {
     setLoadingLessons(true);
     setLessonsError(null);
+
+    const params = new URLSearchParams();
+    if (debouncedLessonQuery) params.set("q", debouncedLessonQuery);
+    if (lessonStatusFilter !== "all") params.set("status", lessonStatusFilter);
+    if (lessonKindFilter !== "all") params.set("kind", lessonKindFilter);
+    params.set("sortBy", lessonSortBy);
+    params.set("sortDir", lessonSortDir);
+
     try {
-      const res = await fetch("/api/lessons");
+      const res = await fetch(`/api/lessons?${params.toString()}`);
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         throw new Error(body?.error || "Couldn't load lessons.");
@@ -59,12 +115,39 @@ export function FlowsLessonsView() {
     } finally {
       setLoadingLessons(false);
     }
-  }, []);
+  }, [
+    debouncedLessonQuery,
+    lessonStatusFilter,
+    lessonKindFilter,
+    lessonSortBy,
+    lessonSortDir,
+  ]);
 
   useEffect(() => {
     void loadFlows();
+  }, [loadFlows]);
+
+  useEffect(() => {
     void loadLessons();
-  }, [loadFlows, loadLessons]);
+  }, [loadLessons]);
+
+  const handleFlowSort = useCallback(
+    (key: FlowSortKey, defaultDir: SortDir) => {
+      const next = nextSortState(flowSortBy, flowSortDir, key, defaultDir);
+      setFlowSortBy(next.sortBy);
+      setFlowSortDir(next.sortDir);
+    },
+    [flowSortBy, flowSortDir],
+  );
+
+  const handleLessonSort = useCallback(
+    (key: LessonSortKey, defaultDir: SortDir) => {
+      const next = nextSortState(lessonSortBy, lessonSortDir, key, defaultDir);
+      setLessonSortBy(next.sortBy);
+      setLessonSortDir(next.sortDir);
+    },
+    [lessonSortBy, lessonSortDir],
+  );
 
   async function handleUpdateLessonStatus(lesson: LessonRow, nextStatus: LessonStatus) {
     setLessonActionError(null);
@@ -90,6 +173,12 @@ export function FlowsLessonsView() {
       setLessonActionError(err instanceof Error ? err.message : "Couldn't update lesson.");
     }
   }
+
+  const hasFlowFilters = debouncedFlowQuery.length > 0 || flowProvider !== "all";
+  const hasLessonFilters =
+    debouncedLessonQuery.length > 0 ||
+    lessonStatusFilter !== "all" ||
+    lessonKindFilter !== "all";
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
@@ -133,7 +222,129 @@ export function FlowsLessonsView() {
         })}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {subTab === "flows" ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] bg-[var(--surface-subtle)] px-6 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={flowQuery}
+                onChange={(e) => setFlowQuery(e.target.value)}
+                placeholder="Search provider, company, URL"
+                aria-label="Search static flows"
+                className="js-input h-8 w-[240px] pl-8 text-[12px]"
+              />
+            </div>
+
+            <select
+              value={flowProvider}
+              onChange={(e) => setFlowProvider(e.target.value)}
+              aria-label="Filter flows by provider"
+              className="js-input h-8 text-[12px]"
+            >
+              {FLOW_PROVIDERS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            {hasFlowFilters ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setFlowQuery("");
+                  setDebouncedFlowQuery("");
+                  setFlowProvider("all");
+                }}
+                className="js-btn-ghost h-8 text-[12px]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            ) : null}
+          </div>
+
+          {!loadingFlows && !flowsError ? (
+            <span className="tabular-nums text-[12px] leading-4 text-[var(--ink-secondary)]">
+              {flows.length.toLocaleString()} {flows.length === 1 ? "flow" : "flows"}
+            </span>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] bg-[var(--surface-subtle)] px-6 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={lessonQuery}
+                onChange={(e) => setLessonQuery(e.target.value)}
+                placeholder="Search cue, action, scope"
+                aria-label="Search lessons"
+                className="js-input h-8 w-[240px] pl-8 text-[12px]"
+              />
+            </div>
+
+            <select
+              value={lessonStatusFilter}
+              onChange={(e) => setLessonStatusFilter(e.target.value)}
+              aria-label="Filter lessons by status"
+              className="js-input h-8 text-[12px]"
+            >
+              <option value="all">All statuses</option>
+              <option value="candidate">Candidate</option>
+              <option value="adopted">Adopted</option>
+              <option value="retired">Retired</option>
+            </select>
+
+            <select
+              value={lessonKindFilter}
+              onChange={(e) => setLessonKindFilter(e.target.value)}
+              aria-label="Filter lessons by kind"
+              className="js-input h-8 text-[12px]"
+            >
+              <option value="all">All kinds</option>
+              <option value="positive">Positive</option>
+              <option value="negative">Negative</option>
+              <option value="caution">Caution</option>
+            </select>
+
+            {hasLessonFilters ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setLessonQuery("");
+                  setDebouncedLessonQuery("");
+                  setLessonStatusFilter("all");
+                  setLessonKindFilter("all");
+                }}
+                className="js-btn-ghost h-8 text-[12px]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            ) : null}
+          </div>
+
+          {!loadingLessons && !lessonsError ? (
+            <span className="tabular-nums text-[12px] leading-4 text-[var(--ink-secondary)]">
+              {lessons.length.toLocaleString()} {lessons.length === 1 ? "lesson" : "lessons"}
+            </span>
+          ) : null}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-auto">
         {subTab === "flows" ? (
           flowsError ? (
             <div className="flex flex-col items-start gap-3 px-6 py-8">
@@ -153,22 +364,86 @@ export function FlowsLessonsView() {
               ))}
             </div>
           ) : flows.length === 0 ? (
-            <div className="px-6 py-12">
+            <div className="flex flex-col items-start gap-3 px-6 py-12">
               <p className="text-[14px] font-medium leading-5 text-[var(--ink-primary)]">
-                No static flows saved
+                {hasFlowFilters ? "No matching static flows" : "No static flows saved"}
               </p>
+              {hasFlowFilters ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFlowQuery("");
+                    setDebouncedFlowQuery("");
+                    setFlowProvider("all");
+                  }}
+                  className="js-btn-secondary"
+                >
+                  Reset filters
+                </button>
+              ) : null}
             </div>
           ) : (
             <table className="w-full border-collapse text-left">
               <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)]">
                 <tr className="h-9 border-b border-[var(--border-line)] text-[12px] font-medium leading-4 text-[var(--ink-secondary)]">
                   <th className="w-10 pl-6 pr-2 font-medium" aria-label="Expand" />
-                  <th className="w-[140px] px-3 font-medium">Provider</th>
-                  <th className="w-[180px] px-3 font-medium">Company</th>
-                  <th className="px-3 font-medium">URL pattern</th>
-                  <th className="w-[80px] px-3 text-right font-medium">Steps</th>
-                  <th className="w-[116px] px-3 text-right font-medium">Custom fields</th>
-                  <th className="w-[104px] pl-3 pr-6 text-right font-medium">Verified</th>
+                  <SortableHeader
+                    label="Provider"
+                    sortKey="provider"
+                    activeSortBy={flowSortBy}
+                    activeSortDir={flowSortDir}
+                    onSort={handleFlowSort}
+                    defaultDir="asc"
+                    className="w-[140px] px-3"
+                  />
+                  <SortableHeader
+                    label="Company"
+                    sortKey="company"
+                    activeSortBy={flowSortBy}
+                    activeSortDir={flowSortDir}
+                    onSort={handleFlowSort}
+                    defaultDir="asc"
+                    className="w-[180px] px-3"
+                  />
+                  <SortableHeader
+                    label="URL pattern"
+                    sortKey="url_pattern"
+                    activeSortBy={flowSortBy}
+                    activeSortDir={flowSortDir}
+                    onSort={handleFlowSort}
+                    defaultDir="asc"
+                    className="px-3"
+                  />
+                  <SortableHeader
+                    label="Steps"
+                    sortKey="steps"
+                    activeSortBy={flowSortBy}
+                    activeSortDir={flowSortDir}
+                    onSort={handleFlowSort}
+                    defaultDir="desc"
+                    align="right"
+                    className="w-[84px] px-3"
+                  />
+                  <SortableHeader
+                    label="Custom fields"
+                    sortKey="custom_fields"
+                    activeSortBy={flowSortBy}
+                    activeSortDir={flowSortDir}
+                    onSort={handleFlowSort}
+                    defaultDir="desc"
+                    align="right"
+                    className="w-[124px] px-3"
+                  />
+                  <SortableHeader
+                    label="Verified"
+                    sortKey="verified"
+                    activeSortBy={flowSortBy}
+                    activeSortDir={flowSortDir}
+                    onSort={handleFlowSort}
+                    defaultDir="desc"
+                    align="right"
+                    className="w-[112px] pl-3 pr-6"
+                  />
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-line)]">
@@ -288,22 +563,95 @@ export function FlowsLessonsView() {
                 ))}
               </div>
             ) : lessons.length === 0 ? (
-              <div className="px-6 py-12">
+              <div className="flex flex-col items-start gap-3 px-6 py-12">
                 <p className="text-[14px] font-medium leading-5 text-[var(--ink-primary)]">
-                  No lessons recorded
+                  {hasLessonFilters ? "No matching lessons" : "No lessons recorded"}
                 </p>
+                {hasLessonFilters ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLessonQuery("");
+                      setDebouncedLessonQuery("");
+                      setLessonStatusFilter("all");
+                      setLessonKindFilter("all");
+                    }}
+                    className="js-btn-secondary"
+                  >
+                    Reset filters
+                  </button>
+                ) : null}
               </div>
             ) : (
               <table className="w-full border-collapse text-left">
                 <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)]">
                   <tr className="h-9 border-b border-[var(--border-line)] text-[12px] font-medium leading-4 text-[var(--ink-secondary)]">
-                    <th className="w-[240px] pl-6 pr-3 font-medium">Cue</th>
-                    <th className="px-3 font-medium">Action</th>
-                    <th className="w-[120px] px-3 font-medium">Scope</th>
-                    <th className="w-[96px] px-3 font-medium">Kind</th>
-                    <th className="w-[76px] px-3 text-right font-medium">Support</th>
-                    <th className="w-[96px] px-3 font-medium">Status</th>
-                    <th className="w-[144px] pl-3 pr-6 text-right font-medium">Decision</th>
+                    <SortableHeader
+                      label="Cue"
+                      sortKey="cue"
+                      activeSortBy={lessonSortBy}
+                      activeSortDir={lessonSortDir}
+                      onSort={handleLessonSort}
+                      defaultDir="asc"
+                      className="w-[220px] pl-6 pr-3"
+                    />
+                    <SortableHeader
+                      label="Action"
+                      sortKey="action"
+                      activeSortBy={lessonSortBy}
+                      activeSortDir={lessonSortDir}
+                      onSort={handleLessonSort}
+                      defaultDir="asc"
+                      className="px-3"
+                    />
+                    <SortableHeader
+                      label="Scope"
+                      sortKey="scope"
+                      activeSortBy={lessonSortBy}
+                      activeSortDir={lessonSortDir}
+                      onSort={handleLessonSort}
+                      defaultDir="asc"
+                      className="w-[116px] px-3"
+                    />
+                    <SortableHeader
+                      label="Kind"
+                      sortKey="kind"
+                      activeSortBy={lessonSortBy}
+                      activeSortDir={lessonSortDir}
+                      onSort={handleLessonSort}
+                      defaultDir="asc"
+                      className="w-[92px] px-3"
+                    />
+                    <SortableHeader
+                      label="Support"
+                      sortKey="support"
+                      activeSortBy={lessonSortBy}
+                      activeSortDir={lessonSortDir}
+                      onSort={handleLessonSort}
+                      defaultDir="desc"
+                      align="right"
+                      className="w-[88px] px-3"
+                    />
+                    <SortableHeader
+                      label="Status"
+                      sortKey="status"
+                      activeSortBy={lessonSortBy}
+                      activeSortDir={lessonSortDir}
+                      onSort={handleLessonSort}
+                      defaultDir="asc"
+                      className="w-[96px] px-3"
+                    />
+                    <SortableHeader
+                      label="Updated"
+                      sortKey="updated"
+                      activeSortBy={lessonSortBy}
+                      activeSortDir={lessonSortDir}
+                      onSort={handleLessonSort}
+                      defaultDir="desc"
+                      align="right"
+                      className="w-[104px] px-3"
+                    />
+                    <th className="w-[132px] pl-3 pr-6 text-right font-medium">Decision</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-line)]">
@@ -337,6 +685,9 @@ export function FlowsLessonsView() {
                       </td>
                       <td className="py-3 px-3 align-top text-[var(--ink-secondary)]">
                         {formatLessonStatus(lesson.status)}
+                      </td>
+                      <td className="tabular-nums whitespace-nowrap py-3 px-3 text-right align-top text-[var(--ink-secondary)]">
+                        {formatDate(lesson.updated_at)}
                       </td>
                       <td className="py-3 pl-3 pr-6 text-right align-top">
                         <div className="inline-flex items-center gap-1">

@@ -1,3 +1,59 @@
+export type SortDir = "asc" | "desc";
+
+export type ApplicationSortKey =
+  | "id"
+  | "company"
+  | "title"
+  | "location"
+  | "score"
+  | "status"
+  | "provider"
+  | "updated";
+
+export type BoardSortKey =
+  | "company"
+  | "provider"
+  | "slug"
+  | "enabled"
+  | "jobs"
+  | "last_synced"
+  | "updated";
+
+export type QuestionSortKey =
+  | "job_id"
+  | "company"
+  | "title"
+  | "category"
+  | "status"
+  | "created"
+  | "answered";
+
+export type FlowSortKey =
+  | "provider"
+  | "company"
+  | "url_pattern"
+  | "steps"
+  | "custom_fields"
+  | "verified";
+
+export type LessonSortKey =
+  | "cue"
+  | "action"
+  | "scope"
+  | "kind"
+  | "support"
+  | "status"
+  | "updated";
+
+export type DedupeAliasSortKey =
+  | "job_id"
+  | "company"
+  | "title"
+  | "matched_by"
+  | "seen_url"
+  | "seen_count"
+  | "last_seen";
+
 export const APPLICATION_STATUSES = [
   "discovered",
   "scoped_out",

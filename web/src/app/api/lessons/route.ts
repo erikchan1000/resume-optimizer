@@ -1,28 +1,77 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import type { LessonKind, LessonRow, LessonStatus } from "@/lib/types";
+import { buildOrderBy, parseSortParams, type SortColumnSpec } from "@/lib/sorting";
+import type {
+  LessonKind,
+  LessonRow,
+  LessonSortKey,
+  LessonStatus,
+} from "@/lib/types";
 
 const ALLOWED_STATUSES = new Set(["candidate", "adopted", "retired", "all"]);
+const ALLOWED_KINDS = new Set(["positive", "negative", "caution", "all"]);
+
+const SORT_MAP: Readonly<Record<LessonSortKey, SortColumnSpec>> = {
+  cue: { expr: "LOWER(cue)" },
+  action: { expr: "LOWER(action)" },
+  scope: { expr: "LOWER(COALESCE(scope_company, ''))" },
+  kind: { expr: "kind" },
+  support: { expr: "support_count" },
+  status: { expr: "status" },
+  updated: { expr: "updated_at", nullable: true },
+};
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status")?.trim() || "all";
+    const kind = searchParams.get("kind")?.trim() || "all";
+    const q = searchParams.get("q")?.trim() || "";
+
     if (!ALLOWED_STATUSES.has(status)) {
       return NextResponse.json(
-        { error: `Invalid lesson status: ${status}.` },
+        { error: `Invalid lesson status: "${status}".` },
+        { status: 400 },
+      );
+    }
+    if (!ALLOWED_KINDS.has(kind)) {
+      return NextResponse.json(
+        { error: `Invalid lesson kind: "${kind}".` },
         { status: 400 },
       );
     }
 
+    const sort = parseSortParams(searchParams, SORT_MAP, "updated", "desc");
+    if (!sort.ok) {
+      return NextResponse.json({ error: sort.error }, { status: 400 });
+    }
+
+    const conditions: string[] = [];
     const params: unknown[] = [];
+
+    if (status !== "all") {
+      params.push(status);
+      conditions.push(`status = $${params.length}`);
+    }
+    if (kind !== "all") {
+      params.push(kind);
+      conditions.push(`kind = $${params.length}`);
+    }
+    if (q) {
+      params.push(`%${q}%`);
+      const idx = params.length;
+      conditions.push(
+        `(cue ILIKE $${idx} OR action ILIKE $${idx} OR COALESCE(scope_company, '') ILIKE $${idx})`,
+      );
+    }
+
     const whereClause =
-      status === "all"
-        ? ""
-        : (() => {
-            params.push(status);
-            return `WHERE status = $1`;
-          })();
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const orderByClause = buildOrderBy(
+      SORT_MAP[sort.sortBy],
+      sort.sortDir,
+      "id DESC",
+    );
 
     const rows = await query<{
       id: string;
@@ -41,7 +90,7 @@ export async function GET(request: NextRequest) {
               evidence_refs, support_count, status, created_at, updated_at
        FROM lessons
        ${whereClause}
-       ORDER BY support_count DESC, updated_at DESC, id DESC`,
+       ${orderByClause}`,
       params,
     );
 
@@ -59,7 +108,12 @@ export async function GET(request: NextRequest) {
       updated_at: r.updated_at,
     }));
 
-    return NextResponse.json({ items });
+    return NextResponse.json({
+      items,
+      total: items.length,
+      sortBy: sort.sortBy,
+      sortDir: sort.sortDir,
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Couldn't load lessons.";

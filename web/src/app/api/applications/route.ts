@@ -1,8 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne } from "@/lib/db";
-import { APPLICATION_STATUSES, type ApplicationRow, type ApplicationStatus } from "@/lib/types";
+import {
+  buildOrderBy,
+  parsePagination,
+  parseSortParams,
+  type SortColumnSpec,
+} from "@/lib/sorting";
+import {
+  APPLICATION_STATUSES,
+  type ApplicationRow,
+  type ApplicationSortKey,
+  type ApplicationStatus,
+} from "@/lib/types";
 
 const STATUS_SET = new Set<string>(APPLICATION_STATUSES);
+
+const SORT_MAP: Readonly<Record<ApplicationSortKey, SortColumnSpec>> = {
+  id: { expr: "j.id" },
+  company: { expr: "LOWER(c.name)" },
+  title: { expr: "LOWER(j.title)" },
+  location: { expr: "LOWER(j.location)" },
+  score: { expr: "a.triage_score", nullable: true },
+  status: { expr: "a.status" },
+  provider: { expr: "LOWER(j.provider)" },
+  updated: { expr: "a.updated_at", nullable: true },
+};
+
+const CALIFORNIA_LOCATION_SQL = `(
+  j.location ILIKE '%california%'
+  OR j.location ~* '(^|[,\\s(/])CA($|[,\\s)/-])'
+  OR j.location ILIKE '%san francisco%'
+  OR j.location ILIKE '%bay area%'
+  OR j.location ILIKE '%los angeles%'
+  OR j.location ILIKE '%san jose%'
+  OR j.location ILIKE '%palo alto%'
+  OR j.location ILIKE '%mountain view%'
+  OR j.location ILIKE '%san diego%'
+  OR j.location ILIKE '%sunnyvale%'
+  OR j.location ILIKE '%oakland%'
+  OR j.location ILIKE '%irvine%'
+  OR j.location ILIKE '%berkeley%'
+  OR j.location ILIKE '%menlo park%'
+  OR j.location ILIKE '%redwood city%'
+  OR j.location ILIKE '%santa clara%'
+  OR j.location ILIKE '%cupertino%'
+  OR j.location ILIKE '%costa mesa%'
+  OR j.location ILIKE '%hawthorne%'
+)`;
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,27 +55,49 @@ export async function GET(request: NextRequest) {
     const q = searchParams.get("q")?.trim() || "";
     const company = searchParams.get("company")?.trim() || "";
     const provider = searchParams.get("provider")?.trim() || "";
-    const limitParam = Number(searchParams.get("limit") ?? "50");
-    const offsetParam = Number(searchParams.get("offset") ?? "0");
+    const location = searchParams.get("location")?.trim() || "";
+    const minScoreRaw = searchParams.get("minScore")?.trim() || "";
 
-    const limit = Number.isFinite(limitParam)
-      ? Math.min(Math.max(Math.trunc(limitParam), 1), 200)
-      : 50;
-    const offset = Number.isFinite(offsetParam)
-      ? Math.max(Math.trunc(offsetParam), 0)
-      : 0;
+    const sort = parseSortParams(searchParams, SORT_MAP, "updated", "desc");
+    if (!sort.ok) {
+      return NextResponse.json({ error: sort.error }, { status: 400 });
+    }
 
-    if (status && !STATUS_SET.has(status)) {
+    const pagination = parsePagination(searchParams, 50, 200);
+    if (!pagination.ok) {
+      return NextResponse.json({ error: pagination.error }, { status: 400 });
+    }
+
+    if (
+      status &&
+      status !== "active" &&
+      status !== "all" &&
+      !STATUS_SET.has(status)
+    ) {
       return NextResponse.json(
-        { error: `Invalid status filter: ${status}.` },
+        { error: `Invalid status filter: "${status}".` },
         { status: 400 },
       );
+    }
+
+    let minScore: number | null = null;
+    if (minScoreRaw) {
+      const parsedScore = Number(minScoreRaw);
+      if (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 10) {
+        return NextResponse.json(
+          { error: `Invalid minScore filter: "${minScoreRaw}". Must be between 0 and 10.` },
+          { status: 400 },
+        );
+      }
+      minScore = parsedScore;
     }
 
     const conditions: string[] = [];
     const params: unknown[] = [];
 
-    if (status) {
+    if (status === "active") {
+      conditions.push(`a.status NOT IN ('scoped_out', 'skipped')`);
+    } else if (status && status !== "all") {
       params.push(status);
       conditions.push(`a.status = $${params.length}`);
     }
@@ -39,15 +105,28 @@ export async function GET(request: NextRequest) {
       params.push(`%${company}%`);
       conditions.push(`c.name ILIKE $${params.length}`);
     }
-    if (provider) {
+    if (provider && provider.toLowerCase() !== "all") {
       params.push(provider.toLowerCase());
       conditions.push(`LOWER(j.provider) = $${params.length}`);
+    }
+    if (location && location.toLowerCase() !== "all") {
+      const locLower = location.toLowerCase();
+      if (locLower === "california") {
+        conditions.push(CALIFORNIA_LOCATION_SQL);
+      } else {
+        params.push(`%${location}%`);
+        conditions.push(`j.location ILIKE $${params.length}`);
+      }
+    }
+    if (minScore !== null) {
+      params.push(minScore);
+      conditions.push(`a.triage_score >= $${params.length}`);
     }
     if (q) {
       params.push(`%${q}%`);
       const idx = params.length;
       conditions.push(
-        `(j.id::text ILIKE $${idx} OR c.name ILIKE $${idx} OR j.title ILIKE $${idx} OR j.url ILIKE $${idx} OR COALESCE(j.external_id, '') ILIKE $${idx} OR a.slug ILIKE $${idx})`,
+        `(j.id::text ILIKE $${idx} OR c.name ILIKE $${idx} OR j.title ILIKE $${idx} OR j.location ILIKE $${idx} OR j.url ILIKE $${idx} OR COALESCE(j.external_id, '') ILIKE $${idx} OR a.slug ILIKE $${idx})`,
       );
     }
 
@@ -63,7 +142,13 @@ export async function GET(request: NextRequest) {
       params,
     );
 
-    const listParams = [...params, limit, offset];
+    const orderByClause = buildOrderBy(
+      SORT_MAP[sort.sortBy],
+      sort.sortDir,
+      "j.id DESC",
+    );
+
+    const listParams = [...params, pagination.limit, pagination.offset];
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
@@ -139,7 +224,7 @@ export async function GET(request: NextRequest) {
          WHERE ar.application_id = a.id
        ) art ON true
        ${whereClause}
-       ORDER BY a.priority_boost DESC, a.triage_score DESC NULLS LAST, a.updated_at DESC, j.id DESC
+       ${orderByClause}
        LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
       listParams,
     );
@@ -178,8 +263,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       items,
       total: Number(countRow?.cnt ?? 0),
-      limit,
-      offset,
+      limit: pagination.limit,
+      offset: pagination.offset,
+      sortBy: sort.sortBy,
+      sortDir: sort.sortDir,
     });
   } catch (err) {
     const message =

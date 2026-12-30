@@ -2,7 +2,24 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/db";
 import { detectBoardFromUrl } from "@/lib/dedupe";
-import type { JobBoardRow } from "@/lib/types";
+import {
+  buildOrderBy,
+  parseOptionalBooleanParam,
+  parsePagination,
+  parseSortParams,
+  type SortColumnSpec,
+} from "@/lib/sorting";
+import type { BoardSortKey, JobBoardRow } from "@/lib/types";
+
+const SORT_MAP: Readonly<Record<BoardSortKey, SortColumnSpec>> = {
+  company: { expr: "LOWER(company)" },
+  provider: { expr: "LOWER(provider)" },
+  slug: { expr: "LOWER(slug)" },
+  enabled: { expr: "enabled" },
+  jobs: { expr: "last_job_count" },
+  last_synced: { expr: "last_synced_at", nullable: true },
+  updated: { expr: "updated_at", nullable: true },
+};
 
 const CreateBoardSchema = z.object({
   board_url: z.string().trim().min(1, "Board URL is required."),
@@ -104,8 +121,74 @@ async function probeBoardEndpoint(
   }
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url);
+    const q = searchParams.get("q")?.trim() || "";
+    const provider = searchParams.get("provider")?.trim() || "";
+
+    const sort = parseSortParams(searchParams, SORT_MAP, "updated", "desc");
+    if (!sort.ok) {
+      return NextResponse.json({ error: sort.error }, { status: 400 });
+    }
+
+    const pagination = parsePagination(searchParams, 100, 200);
+    if (!pagination.ok) {
+      return NextResponse.json({ error: pagination.error }, { status: 400 });
+    }
+
+    const enabledFilter = parseOptionalBooleanParam(searchParams, "enabled");
+    if (!enabledFilter.ok) {
+      return NextResponse.json({ error: enabledFilter.error }, { status: 400 });
+    }
+
+    const hasErrorFilter = parseOptionalBooleanParam(searchParams, "hasError");
+    if (!hasErrorFilter.ok) {
+      return NextResponse.json({ error: hasErrorFilter.error }, { status: 400 });
+    }
+
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    if (provider && provider.toLowerCase() !== "all") {
+      params.push(provider.toLowerCase());
+      conditions.push(`LOWER(provider) = $${params.length}`);
+    }
+    if (enabledFilter.value !== null) {
+      params.push(enabledFilter.value);
+      conditions.push(`enabled = $${params.length}`);
+    }
+    if (hasErrorFilter.value === true) {
+      conditions.push(`(last_error IS NOT NULL AND last_error <> '')`);
+    } else if (hasErrorFilter.value === false) {
+      conditions.push(`(last_error IS NULL OR last_error = '')`);
+    }
+    if (q) {
+      params.push(`%${q}%`);
+      const idx = params.length;
+      conditions.push(
+        `(company ILIKE $${idx} OR slug ILIKE $${idx} OR COALESCE(board_url, '') ILIKE $${idx} OR COALESCE(last_error, '') ILIKE $${idx})`,
+      );
+    }
+
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const countRow = await queryOne<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt FROM job_boards ${whereClause}`,
+      params,
+    );
+
+    const orderByClause = buildOrderBy(
+      SORT_MAP[sort.sortBy],
+      sort.sortDir,
+      "id DESC",
+    );
+
+    const listParams = [...params, pagination.limit, pagination.offset];
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+
     const rows = await query<{
       id: string;
       company: string;
@@ -123,10 +206,20 @@ export async function GET() {
       `SELECT id::text, company, provider, slug, board_url, enabled, auto_detected,
               last_synced_at, last_job_count, last_error, created_at, updated_at
        FROM job_boards
-       ORDER BY enabled DESC, company ASC, id ASC`,
+       ${whereClause}
+       ${orderByClause}
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      listParams,
     );
 
-    return NextResponse.json({ items: rows.rows.map(mapBoardRow) });
+    return NextResponse.json({
+      items: rows.rows.map(mapBoardRow),
+      total: Number(countRow?.cnt ?? 0),
+      limit: pagination.limit,
+      offset: pagination.offset,
+      sortBy: sort.sortBy,
+      sortDir: sort.sortDir,
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Couldn't load job boards.";
