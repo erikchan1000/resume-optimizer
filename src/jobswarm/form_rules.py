@@ -126,6 +126,9 @@ _US_CITIZENSHIP_INTENT_RE = re.compile(
     r"\bu\.?s\.?\s+citizen(?:ship|s)?\b"
     r"|\bunited\s+states\s+citizen(?:ship|s)?\b"
     r"|\bu\.?s\.?\s+person(?:hood|s)?\b"
+    r"|\bprotected\s+individual\b"
+    r"|\b1324b\b"
+    r"|\bimmigration\s+and\s+nationality\s+act\b"
     r"|\bexport\s+(?:control|compliance)\b"
     r"|\bitar\b"
     r"|\bexport\s+administration\s+regulations\b"
@@ -136,6 +139,24 @@ _US_CITIZENSHIP_INTENT_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
+
+_INA_ACT_RE = re.compile(
+    r"\bimmigration\s+and\s+(?:nationality|naturalization)\s+act\b",
+    re.IGNORECASE,
+)
+_REQUIRE_WORK_AUTH_RE = re.compile(
+    r"\b(?:do|will|would)\s+you\b(?:\s+[\w.'-]+){0,6}\s+\brequire\w*\b(?:\s+[\w.'-]+){0,4}\s+\bwork\s+authori[sz]ation\b",
+    re.IGNORECASE,
+)
+_AUTHORIZED_TO_WORK_RE = re.compile(
+    r"\bauthori[sz]ed\b(?:\s+[\w.'-]+){0,6}\s+to\s+work\b",
+    re.IGNORECASE,
+)
+_EMPLOYER_NEED_SPONSOR_RE = re.compile(
+    r"(?:\bwould\s+an\s+employer\s+need\s+to\b|\bemployer\s+need\s+to\s+do\b)",
+    re.IGNORECASE,
+)
+_NEED_TO_FILE_RE = re.compile(r"\bneed\s+to\s+file\b", re.IGNORECASE)
 
 _COMBINED_WITHOUT_SPONSORSHIP_RE = re.compile(
     r"(?:"
@@ -164,13 +185,14 @@ _SPONSORSHIP_NEGATIVE_START_RE = re.compile(
     re.IGNORECASE,
 )
 _NEGATED_REQUIRE_SUFFIX_RE = re.compile(
-    r"(?:\b(?:do\s+not|don['’]?t|will\s+not|won['’]?t|would\s+not|wouldn['’]?t|never|no\s+need\s+to|not|without)\s+"
-    r"(?:(?:now|currently|ever|in\s+the\s+future|at\s+any\s+point|also)\s+){0,4})$",
+    r"(?:\b(?:do\s+not|don['’]?t|will\s+not|won['’]?t|would\s+not|wouldn['’]?t|never|no\s+need\s+to|no|not|without)\s+"
+    r"(?:(?:now|currently|ever|in\s+the\s+future|at\s+any\s+point|also|company|employer|visa|immigration|work|future|current)\s+){0,4})$",
     re.IGNORECASE,
 )
 _POSITIVE_REQUIRE_SPONSORSHIP_RE = re.compile(
     r"(?:"
     r"\b(?:requires?|requiring|needs?|needing)\b(?:(?![.,;!?]|\bbut\b|\bhowever\b).){0,40}?\b(?:sponso?r\w*|sponorship|visa|immigration|work\s+permit|support|transfer|eor)\b"
+    r"|\b(?:sponso?r\w*|sponorship|visa|immigration|work\s+permit)\s+(?:is\s+|will\s+be\s+)?(?:required|needed)\b"
     r"|\bwith\s+(?:(?!no\b|not\b)\w+\s+){0,2}(?:sponso?r\w*|sponorship|visa|immigration)\b"
     r")",
     re.IGNORECASE,
@@ -192,7 +214,7 @@ _AUTH_NEGATIVE_START_RE = re.compile(
     re.IGNORECASE,
 )
 _AUTH_POSITIVE_WORD_RE = re.compile(
-    r"(?:\bauthori[sz]ed\b|\beligible\s+to\s+work\b|\bwithout\s+sponso?r\w*|\bno\s+restriction\w*|\bunrestricted\b|\bu\.?s\.?\s+citizen\b|\bunited\s+states\s+citizen\b|\bcitizen\s*/\s*permanent\s+resident\b)",
+    r"(?:\bauthori[sz]ed\b|\beligible\s+to\s+work\b|\bwithout\s+sponso?r\w*|\bno\s+restriction\w*|\bunrestricted\b|\bcan\s+work\s+for\s+any\s+employer\b|\bany\s+employer\b|\bu\.?s\.?\s+citizen\b|\bunited\s+states\s+citizen\b|\bcitizen\s*/\s*permanent\s+resident\b)",
     re.IGNORECASE,
 )
 _AUTH_NEGATIVE_PHRASE_RE = re.compile(
@@ -204,6 +226,7 @@ _CITIZEN_EXACT_POSITIVE_RE = re.compile(
     r"(?:"
     r"\bu\.?s\.?\s+citizen\b"
     r"|\bunited\s+states\s+citizen\b"
+    r"|\bcitizen\s+of\s+the\s+(?:u\.?s\.?|united\s+states)(?!\w)"
     r")",
     re.IGNORECASE,
 )
@@ -219,6 +242,7 @@ _CITIZEN_BROAD_POSITIVE_RE = re.compile(
 _CITIZEN_NEGATIVE_PHRASE_RE = re.compile(
     r"(?:"
     r"\bnot\s+(?:a\s+)?(?:u\.?s\.?|united\s+states)\s+(?:citizen|person|national)\b"
+    r"|\bnot\s+(?:a\s+)?citizen\s+of\s+the\s+(?:u\.?s\.?|united\s+states)(?!\w)"
     r"|\bi\s+am\s+not\s+(?:a\s+)?(?:u\.?s\.?|united\s+states)\s+(?:citizen|person)\b"
     r"|\bnon[\s-]?u\.?s\.?\s+(?:citizen|person)\b"
     r"|\bforeign\s+(?:national|person)\b"
@@ -297,6 +321,17 @@ _HUB_ALIASES: dict[str, tuple[str, ...]] = {
     "palo_alto": ("palo alto",),
     "san_mateo": ("san mateo",),
     "oakland": ("oakland",),
+    "fremont": ("fremont",),
+    "sunnyvale": ("sunnyvale",),
+    "santa_clara": ("santa clara",),
+    "redwood_city": ("redwood city",),
+    "san_bruno": ("san bruno",),
+    "san_carlos": ("san carlos",),
+    "campbell": ("campbell",),
+    "cupertino": ("cupertino",),
+    "foster_city": ("foster city",),
+    "berkeley": ("berkeley",),
+    "south_san_francisco": ("south san francisco",),
     "new_york": ("new york", "new york city", "nyc"),
     "seattle": ("seattle", "sea"),
     "los_angeles": ("los angeles", "la"),
@@ -324,11 +359,28 @@ _BAY_AREA_HUBS: frozenset[str] = frozenset(
         "palo_alto",
         "san_mateo",
         "oakland",
+        "fremont",
+        "sunnyvale",
+        "santa_clara",
+        "redwood_city",
+        "san_bruno",
+        "san_carlos",
+        "campbell",
+        "cupertino",
+        "foster_city",
+        "berkeley",
+        "south_san_francisco",
     }
 )
 _LOCAL_PREFERRED_HUBS: frozenset[str] = _BAY_AREA_HUBS | {"remote"}
 _BAY_AREA_PHRASE_RE = re.compile(r"\b(?:sf\s+)?bay\s+area\b", re.IGNORECASE)
 _MULTI_LOC_SPLIT_RE = re.compile(r"[;|\n•]+")
+_PAREN_GROUP_RE = re.compile(r"\(([^()]*)\)")
+_INNER_CITY_SPLIT_RE = re.compile(r"[,;|\n•()]|\bor\b", re.IGNORECASE)
+_LEADING_MODE_PREFIX_RE = re.compile(
+    r"^(?:(?:hybrid|onsite|on-site|in-person|in-office|remote|any\s+office)\s*[-–—:/]?\s*)+",
+    re.IGNORECASE,
+)
 _NOISE_CITY_TOKENS: frozenset[str] = frozenset(
     {
         "usa",
@@ -344,9 +396,66 @@ _NOISE_CITY_TOKENS: frozenset[str] = frozenset(
         "onsite",
         "on-site",
         "in-office",
+        "in-person",
         "office",
+        "any office",
         "global",
         "hq",
+    }
+)
+_US_STATE_NAMES: frozenset[str] = frozenset(
+    {
+        "alabama",
+        "alaska",
+        "arizona",
+        "arkansas",
+        "california",
+        "colorado",
+        "connecticut",
+        "delaware",
+        "district of columbia",
+        "florida",
+        "georgia",
+        "hawaii",
+        "idaho",
+        "illinois",
+        "indiana",
+        "iowa",
+        "kansas",
+        "kentucky",
+        "louisiana",
+        "maine",
+        "maryland",
+        "massachusetts",
+        "michigan",
+        "minnesota",
+        "mississippi",
+        "missouri",
+        "montana",
+        "nebraska",
+        "nevada",
+        "new hampshire",
+        "new jersey",
+        "new mexico",
+        "new york state",
+        "north carolina",
+        "north dakota",
+        "ohio",
+        "oklahoma",
+        "oregon",
+        "pennsylvania",
+        "rhode island",
+        "south carolina",
+        "south dakota",
+        "tennessee",
+        "texas",
+        "utah",
+        "vermont",
+        "virginia",
+        "washington state",
+        "west virginia",
+        "wisconsin",
+        "wyoming",
     }
 )
 
@@ -390,7 +499,7 @@ _START_DATE_RE = re.compile(
 _LEGAL_BLOCKERS: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (
         re.compile(
-            r"(?:\bfinra\b|\bbroker[\s-]?dealer\b|\boutside\s+business\s+activit|\boba\b)",
+            r"(?:\bfinra\b|\bbroker[\s-]?dealer\b|\boutside\s+business\s+activit|\boba\b|\bown,?\s+operate,?\s+or\s+provide\s+services\s+to\s+any\s+other\s+business\b)",
             re.IGNORECASE,
         ),
         "finra_oba",
@@ -425,10 +534,13 @@ _LEGAL_BLOCKERS: tuple[tuple[re.Pattern[str], str, str], ...] = (
 _CONFIRMATION_PHRASES: tuple[str, ...] = (
     "application submitted",
     "application has been submitted",
+    "application has been successfully submitted",
     "application was successfully submitted",
     "thank you for applying",
+    "thank you for submitting your application",
     "we have received your application",
     "we've received your application",
+    "your application has been received",
     "thanks for applying",
     "application received",
 )
@@ -489,19 +601,38 @@ def classify_work_auth_question(label: str) -> WorkAuthKind:
         return "sanctioned_country_citizenship"
 
     primary = _strip_explanatory_notes(text)
+    primary_no_ina = _INA_ACT_RE.sub(" ", primary)
     has_auth = _WORK_AUTH_INTENT_RE.search(primary) is not None
     has_explicit_sponsorship = _SPONSORSHIP_EXPLICIT_RE.search(primary) is not None
-    has_visa_or_immig = _VISA_IMMIGRATION_RE.search(primary) is not None
-    has_sponsorship = has_explicit_sponsorship or (
-        has_visa_or_immig and (not has_auth or _SPONSORSHIP_NEED_VERB_RE.search(primary) is not None)
+    has_visa_or_immig = _VISA_IMMIGRATION_RE.search(primary_no_ina) is not None
+    has_us_citizenship = _US_CITIZENSHIP_INTENT_RE.search(primary) is not None
+    has_require_work_auth = (
+        _REQUIRE_WORK_AUTH_RE.search(primary) is not None
+        and _AUTHORIZED_TO_WORK_RE.search(primary) is None
+    )
+    has_employer_need = _EMPLOYER_NEED_SPONSOR_RE.search(primary) is not None or (
+        _NEED_TO_FILE_RE.search(primary) is not None
+        and (has_auth or has_visa_or_immig or "employer" in primary)
+    )
+    has_sponsorship = (
+        has_explicit_sponsorship
+        or has_require_work_auth
+        or has_employer_need
+        or (
+            has_visa_or_immig
+            and not has_us_citizenship
+            and (not has_auth or _SPONSORSHIP_NEED_VERB_RE.search(primary) is not None)
+        )
     )
 
     if has_auth and _COMBINED_WITHOUT_SPONSORSHIP_RE.search(primary) is not None:
         return "combined_auth_and_sponsorship"
+    if has_explicit_sponsorship:
+        return "sponsorship"
+    if has_us_citizenship and not has_auth:
+        return "us_citizenship"
     if has_sponsorship:
         return "sponsorship"
-    if _US_CITIZENSHIP_INTENT_RE.search(primary) is not None and not has_auth:
-        return "us_citizenship"
     if has_auth:
         return "work_authorization"
     return "other"
@@ -539,7 +670,23 @@ def pick_sponsorship_option(options: list[str], requires_sponsorship: bool) -> s
             if _NEGATIVE_SPONSORSHIP_PHRASE_RE.search(norm) is not None:
                 return opt
         for opt, norm in safe:
+            if re.match(r"^no,\s+nothing\b", norm) is not None:
+                return opt
+        for opt, norm in safe:
             if re.match(r"^no(?:\s*[,.\-:—]|\s|$)", norm) is not None:
+                return opt
+        for opt, norm in safe:
+            if (
+                _CITIZEN_EXACT_POSITIVE_RE.search(norm) is not None
+                and "permanent resident" not in norm
+                and "green card" not in norm
+            ):
+                return opt
+        for opt, norm in safe:
+            if _CITIZEN_EXACT_POSITIVE_RE.search(norm) is not None:
+                return opt
+        for opt, norm in safe:
+            if _strip_edge(norm) in {"not applicable", "n/a"}:
                 return opt
         return None
 
@@ -597,7 +744,47 @@ def pick_work_auth_option(options: list[str], authorized_in_us: bool) -> str | N
         for opt, norm in safe:
             if _AUTH_POSITIVE_WORD_RE.search(norm) is not None:
                 return opt
+        neg_spon_matches = [
+            (opt, norm)
+            for opt, norm in safe
+            if _NEGATIVE_SPONSORSHIP_PHRASE_RE.search(norm) is not None
+        ]
+        if neg_spon_matches:
+            if len(neg_spon_matches) == 1:
+                return neg_spon_matches[0][0]
+            local_pos = [
+                opt
+                for opt, norm in neg_spon_matches
+                if bool(_extract_hubs(norm, expand_bay_area=False) & _LOCAL_PREFERRED_HUBS)
+                and re.search(
+                    r"\bnot\s+(?:currently\s+)?(?:in|based\s+in|located\s+in)\b",
+                    norm,
+                )
+                is None
+            ]
+            if local_pos:
+                return local_pos[0]
+            return neg_spon_matches[0][0]
+        if any(_is_affirming_sponsorship(norm) for _, norm in cleaned):
+            delegated = pick_sponsorship_option(options, requires_sponsorship=False)
+            if delegated is not None:
+                delegated_norm = _norm(delegated)
+                if (
+                    _AUTH_NEGATIVE_PHRASE_RE.search(delegated_norm) is None
+                    and _NEGATIVE_SPONSORSHIP_PHRASE_RE.search(delegated_norm) is not None
+                ):
+                    return delegated
         return None
+
+    if (
+        any(_is_affirming_sponsorship(norm) for _, norm in cleaned)
+        and all(
+            _is_affirming_sponsorship(norm)
+            or _NEGATIVE_SPONSORSHIP_PHRASE_RE.search(norm) is not None
+            for _, norm in cleaned
+        )
+    ):
+        return pick_sponsorship_option(options, requires_sponsorship=True)
 
     safe_no = [
         (opt, norm)
@@ -724,15 +911,31 @@ def _extract_hubs(text: str, *, expand_bay_area: bool) -> set[str]:
     return hubs
 
 
+def _clean_city_token(raw: str, *, exclude_states: bool = False) -> str | None:
+    token = _LEADING_MODE_PREFIX_RE.sub("", raw.strip().lower()).strip()
+    token = token.strip(_PUNCT_STRIP_CHARS)
+    if not token or token in _NOISE_CITY_TOKENS or token == "remote":
+        return None
+    if exclude_states and token in _US_STATE_NAMES:
+        return None
+    if len(token) >= 3:
+        return token
+    return None
+
+
 def _extract_segment_cities(job_location: str) -> set[str]:
     cities: set[str] = set()
     for seg in _MULTI_LOC_SPLIT_RE.split(job_location):
-        first = seg.split(",")[0].strip().lower()
-        first = re.sub(r"\s*\(.*?\)\s*", " ", first).strip()
-        if not first or first in _NOISE_CITY_TOKENS or first == "remote":
-            continue
-        if len(first) >= 3:
-            cities.add(first)
+        for inner in _PAREN_GROUP_RE.findall(seg):
+            for piece in _INNER_CITY_SPLIT_RE.split(inner):
+                cleaned = _clean_city_token(piece, exclude_states=True)
+                if cleaned is not None:
+                    cities.add(cleaned)
+        outer = _PAREN_GROUP_RE.sub(" ", seg)
+        for alt in re.split(r"\bor\b", outer, flags=re.IGNORECASE):
+            cleaned = _clean_city_token(alt.split(",")[0])
+            if cleaned is not None:
+                cities.add(cleaned)
     return cities
 
 

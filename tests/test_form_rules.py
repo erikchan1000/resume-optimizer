@@ -689,3 +689,188 @@ def test_relocation_before_start_date_not_blocked_and_ashby_custom_success_banne
     )
     assert ok is True
     assert "Thanks, got it!" in matched
+
+
+class TestAuditRegressions:
+    """Regressions from auditor-selectors (#3) and auditor-unmapped (#5)."""
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "Are you a U.S. person or protected individual as defined by 8 U.S.C. 1324b(a)(3) under the Immigration and Nationality Act?",
+            "Under the Immigration and Naturalization Act, are you a protected individual for export compliance?",
+            "Are you a protected individual under U.S. export control laws (8 U.S.C. 1324b)?",
+        ],
+    )
+    def test_protected_individual_and_ina_classify_as_us_citizenship(self, label: str) -> None:
+        assert classify_work_auth_question(label) == "us_citizenship"
+
+    def test_export_control_with_work_auth_and_requires_does_not_flip_to_sponsorship(self) -> None:
+        label = (
+            "U.S. export control laws require us to verify your current immigration "
+            "and work authorization status."
+        )
+        assert classify_work_auth_question(label) == "work_authorization"
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "Do you require work authorization to work in the United States?",
+            "Will you now or in the future require work authorization?",
+            "To keep your US work authorization over the next 12 months, would an employer need to do any of the following?",
+            "Would we need to file a visa petition on your behalf?",
+        ],
+    )
+    def test_require_work_auth_and_employer_need_classify_as_sponsorship(self, label: str) -> None:
+        assert classify_work_auth_question(label) == "sponsorship"
+
+    def test_seekr_citizen_of_the_us(self) -> None:
+        assert (
+            pick_us_citizen_option(
+                ["Citizen of the U.S.", "Lawful Permanent Resident", "Not a citizen of the U.S."],
+                us_citizen=True,
+            )
+            == "Citizen of the U.S."
+        )
+        assert (
+            pick_us_citizen_option(
+                ["Citizen of the U.S.", "Not a citizen of the U.S."],
+                us_citizen=False,
+            )
+            == "Not a citizen of the U.S."
+        )
+
+    def test_first_resonance_sponsorship_polarity_under_work_auth_label(self) -> None:
+        opts = [
+            "Yes, I will require sponsorship now or in the future",
+            "No, I will not require sponsorship",
+        ]
+        assert classify_work_auth_question("Work Authorization") == "work_authorization"
+        assert (
+            pick_work_auth_option(opts, authorized_in_us=True)
+            == "No, I will not require sponsorship"
+        )
+        assert (
+            pick_work_auth_option(opts, authorized_in_us=False)
+            == "Yes, I will require sponsorship now or in the future"
+        )
+        assert (
+            pick_work_auth_option(
+                ["Yes, I require sponsorship", "No, I am not authorized to work"],
+                authorized_in_us=True,
+            )
+            is None
+        )
+
+    def test_rox_vitalize_within_quizlet_wing_dedalus_pickers(self) -> None:
+        # Rox-Data-Corp
+        assert (
+            pick_sponsorship_option(
+                [
+                    "Transfer or extend a visa within the next 12 months",
+                    "No, nothing within the next 12 months",
+                ],
+                requires_sponsorship=False,
+            )
+            == "No, nothing within the next 12 months"
+        )
+        # Vitalize
+        assert (
+            pick_work_auth_option(
+                [
+                    "Can work for any employer",
+                    "Can work for my current employer",
+                    "Seeking work authorization",
+                ],
+                authorized_in_us=True,
+            )
+            == "Can work for any employer"
+        )
+        # within.ai
+        assert (
+            pick_sponsorship_option(
+                [
+                    "I have an H-1B and will require transfer",
+                    "I am a US Citizen / Green Card Holder",
+                ],
+                requires_sponsorship=False,
+            )
+            == "I am a US Citizen / Green Card Holder"
+        )
+        # Quizlet & Wing
+        assert (
+            pick_sponsorship_option(
+                ["H-1B", "F-1 OPT", "Not applicable"],
+                requires_sponsorship=False,
+            )
+            == "Not applicable"
+        )
+        assert (
+            pick_sponsorship_option(["H-1B", "TN", "N/A"], requires_sponsorship=False)
+            == "N/A"
+        )
+        # Dedalus Labs (order-independent local preference)
+        dedalus_opts = [
+            "Based in SF — visa sponsorship required",
+            "Not currently in SF, but willing to relocate — no visa sponsorship required",
+            "Not currently in SF, but willing to relocate — visa sponsorship required",
+            "Based in SF — no visa sponsorship required",
+        ]
+        assert (
+            pick_work_auth_option(dedalus_opts, authorized_in_us=True)
+            == "Based in SF — no visa sponsorship required"
+        )
+
+    def test_agility_hybrid_parenthetical_and_bay_area_cities(self) -> None:
+        options = ["Fremont, CA", "Salem, OR", "Pittsburgh, PA", "New York, NY"]
+        job_loc = "Hybrid- Any Office (Fremont, CA, Salem, OR, or Pittsburgh, PA)"
+        assert select_job_locations(options, job_loc, candidate_city="San Jose") == [
+            "Fremont, CA"
+        ]
+        assert select_job_locations(
+            ["Salem, OR", "Pittsburgh, PA", "New York, NY"],
+            job_loc,
+            candidate_city="San Jose",
+            willing_to_relocate=True,
+        ) == ["Salem, OR", "Pittsburgh, PA"]
+        assert select_job_locations(
+            ["Sunnyvale, CA", "New York, NY"],
+            "Hybrid- Sunnyvale, CA",
+            candidate_city="San Jose",
+        ) == ["Sunnyvale, CA"]
+        # Ensure parenthetical state names never pollute non-local roles
+        assert select_job_locations(
+            ["San Francisco, CA", "Los Angeles, CA"],
+            "Los Angeles, California, USA",
+            candidate_city="San Jose",
+            willing_to_relocate=True,
+        ) == ["Los Angeles, CA"]
+
+    @pytest.mark.parametrize(
+        "banner",
+        [
+            "Your application has been successfully submitted.",
+            "Thank you for submitting your application!",
+            "Your application has been received.",
+        ],
+    )
+    def test_ashby_confirmation_new_phrases(self, banner: str) -> None:
+        ok, matched = verify_ashby_confirmation(
+            {
+                "url": "https://jobs.ashbyhq.com/agave/abc/application",
+                "has_active_spinner": False,
+                "has_submit_button_visible": False,
+                "form_still_present": False,
+                "validation_errors": [],
+                "confirmation_container_text": banner,
+                "heading_texts": ["Success"],
+            }
+        )
+        assert ok is True
+        assert matched == banner
+
+    def test_veeam_concurrent_business_oba_blocker(self) -> None:
+        label = "Do you currently own, operate, or provide services to any other business?"
+        blocker = detect_unprofiled_or_legal_blocker(label, True, BASE_ANSWERS)
+        assert blocker is not None
+        assert "FINRA" in blocker or "outside business" in blocker.lower()

@@ -18,6 +18,76 @@ if TYPE_CHECKING:
     from jobswarm.db import JobSwarmDB
 
 _OTP_CODE_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
+_OTP_SEP_RE = re.compile(r"[-_.]+")
+_OTP_CAMEL_BOUNDARY_RE = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
+_OTP_COMPACT_SUFFIX_RE = re.compile(
+    r"^([a-z0-9]+?)(robotics|health|cloud|labs|tech|data|app|inc|ai|io|hq|co)$",
+    re.IGNORECASE,
+)
+
+
+def _append_unique_ci(out: list[str], seen_lower: set[str], value: str) -> None:
+    cleaned = " ".join(value.split()).strip()
+    if not cleaned:
+        return
+    key = cleaned.lower()
+    if key not in seen_lower:
+        seen_lower.add(key)
+        out.append(cleaned)
+
+
+def expand_company_hints(company: str) -> list[str]:
+    """Expand a company name or slug into case-insensitively deduplicated OTP hints.
+
+    - Always includes the raw trimmed company string first.
+    - Adds a space-separated form for hyphen/underscore/dot slugs (e.g. ``acme-labs`` -> ``acme labs``).
+    - Splits camelCase or trailing compact suffixes (``ai``, ``io``, ``hq``, ``labs``, ``app``,
+      ``inc``, ``co``, ``tech``, ``robotics``, ``health``, ``cloud``, ``data``) on single-word
+      slugs only when the stem length is ``>= 4``.
+    - Adds the standalone first token as a fallback only when its length is ``>= 5``.
+    """
+    raw = company.strip()
+    if not raw:
+        return []
+
+    out: list[str] = []
+    seen_lower: set[str] = set()
+    _append_unique_ci(out, seen_lower, raw)
+
+    sep_expanded: str | None = None
+    if _OTP_SEP_RE.search(raw) is not None:
+        candidate = " ".join(_OTP_SEP_RE.sub(" ", raw).split())
+        if candidate:
+            sep_expanded = candidate
+            _append_unique_ci(out, seen_lower, candidate)
+
+    spaced_forms: list[str] = []
+    if sep_expanded is not None:
+        spaced_forms.append(sep_expanded)
+
+    if " " not in raw and sep_expanded is None:
+        camel_spaced = " ".join(_OTP_CAMEL_BOUNDARY_RE.sub(r"\1\3 \2\4", raw).split())
+        if camel_spaced.lower() != raw.lower():
+            stem = camel_spaced.split()[0]
+            if len(stem) >= 4:
+                _append_unique_ci(out, seen_lower, camel_spaced)
+                spaced_forms.append(camel_spaced)
+
+        if raw.islower() or (raw[0].isupper() and raw[1:].islower()):
+            suffix_match = _OTP_COMPACT_SUFFIX_RE.match(raw)
+            if suffix_match is not None:
+                stem, suffix = suffix_match.group(1), suffix_match.group(2)
+                if len(stem) >= 4:
+                    split_form = f"{stem} {suffix}"
+                    _append_unique_ci(out, seen_lower, split_form)
+                    spaced_forms.append(split_form)
+
+    for form in spaced_forms:
+        parts = form.split()
+        if len(parts) >= 2 and len(parts[0]) >= 5:
+            _append_unique_ci(out, seen_lower, parts[0])
+
+    return out
 
 
 class OtpPingResult(StrictModel):
@@ -150,15 +220,18 @@ def _normalize_hints(
     company: str | None,
 ) -> list[str]:
     if hints is not None:
-        raw_hints = hints
+        raw_hints = list(hints)
     else:
-        raw_hints = [h for h in (provider, company) if h and h.strip() != "_default"]
+        raw_hints = []
+        if provider and provider.strip() and provider.strip() != "_default":
+            raw_hints.append(provider)
+        if company and company.strip() and company.strip() != "_default":
+            raw_hints.extend(expand_company_hints(company))
 
     cleaned: list[str] = []
+    seen_lower: set[str] = set()
     for item in raw_hints:
-        val = item.strip()
-        if val and val not in cleaned:
-            cleaned.append(val)
+        _append_unique_ci(cleaned, seen_lower, item)
     return cleaned
 
 
